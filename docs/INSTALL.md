@@ -306,7 +306,7 @@ or bulk start. See [BULK_PROVISIONING.md](BULK_PROVISIONING.md) and
 
 1. Open `https://<GUESTOS_TLS_HOST>/` (or `http://127.0.0.1:5001` on a trusted host — Caddy/TLS is optional).
 2. Log in with the default password **`changeme`**.
-3. You are redirected to **Change Password** — replace the default before the UI allows provisioning (`GET /api/health` reports `checks.default_password`).
+3. You are redirected to **Change Password** — replace the default before the UI allows provisioning (`GET /api/health` with your API token reports `checks.default_password`; anonymous callers do not see it).
 4. Optionally run one **Clone + Sysprep** from a Windows template to validate.
 
 Set `REDIS_PASSWORD` in `.env` for non-lab deploys. Air-gap: add

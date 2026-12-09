@@ -231,7 +231,7 @@ Non-lifecycle tags (e.g. `uuid:…`, family tags) are preserved.
 
 ## Compose / Redis
 
-- `/api/health` reports `database`, `redis`, `clone_worker`, `verify_worker`, and `default_password` (503 when degraded).
+- `/api/health` reports `database`, `redis`, `clone_worker` and `verify_worker` (503 when degraded). `default_password` is only included for a logged-in session or a valid API token.
 - Set `REDIS_PASSWORD` in `.env`; Compose wires it into Celery URLs via `deploy/compose-redis-env.sh`.
 - Air-gap: `docker-compose.offline.yml` sets `pull_policy: never` so recreate does not hit the registry.
 - Durable launch JTIs use Redis when available, else SQLite `launch_jti`.

@@ -12,13 +12,39 @@ def test_api_health_and_version(client):
     assert health['checks'].get('redis') == 'skipped'
     assert health['checks'].get('clone_worker') == 'skipped'
     assert health['checks'].get('verify_worker') == 'skipped'
-    assert health['checks'].get('default_password') in ('true', 'false')
+    # Anonymous callers must not learn whether the default password is in use.
+    assert 'default_password' not in health['checks']
     ver = client.get('/api/version').get_json()
     assert 'version' in ver
     assert ver['version'] == client.application.config['APP_VERSION']
     assert ver.get('min_pdm_guestos') == '2.3.0'
     assert 'build_time' in ver
     assert ver['build_time'] == (client.application.config.get('APP_BUILD_TIME') or None)
+
+
+
+def test_api_health_reports_default_password_to_api_token(client, app):
+    app.config['API_TOKENS'] = frozenset({'tok'})
+    resp = client.get('/api/health', headers={'Authorization': 'Bearer tok'})
+    assert resp.status_code == 200
+    assert resp.get_json()['checks'].get('default_password') == 'true'
+
+
+def test_api_health_hides_default_password_from_bad_token(client, app):
+    app.config['API_TOKENS'] = frozenset({'tok'})
+    resp = client.get('/api/health', headers={'Authorization': 'Bearer wrong'})
+    assert resp.status_code == 200
+    assert 'default_password' not in resp.get_json()['checks']
+
+
+def test_api_health_reports_default_password_to_logged_in_session(client):
+    import re
+    html = client.get('/login').data
+    token = re.search(rb'name="csrf_token" value="([^"]+)"', html).group(1).decode()
+    client.post('/login', data={'password': 'changeme', 'csrf_token': token})
+    resp = client.get('/api/health')
+    assert resp.status_code == 200
+    assert resp.get_json()['checks'].get('default_password') == 'true'
 
 
 def test_sysprep_start_requires_auth(client):
