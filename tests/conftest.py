@@ -1,6 +1,14 @@
 import os
 import tempfile
 
+import dotenv
+
+# Never read a developer's real .env: config.py calls load_dotenv() at import,
+# which would hand the tests real PROXMOX_* credentials, and any code path that
+# is not mocked would then call the live Proxmox API. Disabling it makes a local
+# run behave exactly like CI, where no .env exists.
+dotenv.load_dotenv = lambda *args, **kwargs: False
+
 # Configure the environment before importing the app so config.py loads cleanly
 # without a real .env (SECRET_KEY is required, and we want an isolated test DB).
 os.environ.setdefault('SECRET_KEY', 'test-secret-key')

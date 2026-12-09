@@ -47,6 +47,7 @@ def test_bulk_start_enqueues_items_and_creates_batch(client, app, monkeypatch):
     app.config['BULK_MAX_INFLIGHT_BATCHES'] = 100
     app.config['PROVISION_MAX_PER_DAY'] = 500
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    monkeypatch.setattr('app.routes.classify_windows_guest_family', lambda vmid: 'win11')
     monkeypatch.setattr(
         'app.routes._admit_resource_and_quota',
         lambda *a, **k: (True, [], 'win11', {}),
@@ -80,6 +81,7 @@ def test_bulk_idempotency_replay_returns_existing_batch(client, app, monkeypatch
     app.config['PROVISION_MAX_PER_DAY'] = 500
     app.config['BULK_MAX_CONCURRENT_GLOBAL'] = 500
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    monkeypatch.setattr('app.routes.classify_windows_guest_family', lambda vmid: 'win11')
     monkeypatch.setattr(
         'app.routes._admit_resource_and_quota',
         lambda *a, **k: (True, [], 'win11', {}),
