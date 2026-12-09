@@ -105,8 +105,13 @@ services:
       - guestos
 
   verify-worker:
+    # Reuses the image the worker service builds. Building it here too would
+    # start two parallel builds of the same tag, and `up --build` then fails
+    # with 'image ... already exists'. pull_policy: never stops Compose from
+    # looking for this local-only name on Docker Hub (the GHCR overlay sets
+    # pull_policy: always, so pulled installs are unaffected).
     image: proxmox-guestos-customization-worker:latest
-    build: *app-build
+    pull_policy: never
     command: >
       sh -c " . /app/deploy/compose-redis-env.sh
       && celery -A app.celery worker --loglevel=info -Q verify_queue --hostname=verify@%h --concurrency=${VERIFY_WORKER_CONCURRENCY:-2} --prefetch-multiplier=${VERIFY_PREFETCH_MULTIPLIER:-1}"
