@@ -530,6 +530,7 @@ def sysprep_verify_task(self, task_id, vmid, data):
                     expect_setup_reboot = expect_setup_reboot or any(
                         d.get('ensure_pagefile') for d in (data.get('disk_guest_plan') or [])
                     )
+                observed = {}
                 verify_summary, verify_ok = _verify_sysprep_result(
                     vmid,
                     data.get('hostname'),
@@ -538,6 +539,7 @@ def sysprep_verify_task(self, task_id, vmid, data):
                     expected_ipv6=expected_ipv6,
                     on_progress=lambda msg: update_task_progress(task_id, 98, msg),
                     expect_setup_reboot=expect_setup_reboot,
+                    observed=observed,
                     join_meta={
                         'host_dc_reachable': data.get('host_dc_reachable'),
                         'domain_join_method': data.get('domain_join_method'),
@@ -563,6 +565,8 @@ def sysprep_verify_task(self, task_id, vmid, data):
                     set_lifecycle_tag(vmid, 'lifecycle-ready')
                     task.status = 'SUCCESS'
                     task.progress = 100
+                    if observed.get('ip'):
+                        task.result_ip_address = observed['ip']
                     task.message = (
                         f"Sysprep workflow for {data['hostname']} completed. "
                         f"Verify: {verify_summary}"
@@ -789,11 +793,13 @@ def linux_verify_task(self, task_id, vmid, data):
             with use_pve_override(pve_override):
                 set_lifecycle_tag(vmid, 'lifecycle-verifying')
                 update_task_progress(task_id, 95, "Verifying Linux hostname and network...")
+                observed = {}
                 verify_summary, verify_ok = verify_linux_result(
                     vmid,
                     data,
                     timeout=600,
                     on_progress=lambda msg: update_task_progress(task_id, 95, msg),
+                    observed=observed,
                 )
 
                 task = Task.query.get(task_id)
@@ -823,6 +829,8 @@ def linux_verify_task(self, task_id, vmid, data):
                     set_lifecycle_tag(vmid, 'lifecycle-ready')
                     task.status = 'SUCCESS'
                     task.progress = 100
+                    if observed.get('ip'):
+                        task.result_ip_address = observed['ip']
                     task.message = (
                         f"Linux cloud-init workflow for {data.get('hostname')} completed. "
                         f"Verify: {verify_summary}{extra}"

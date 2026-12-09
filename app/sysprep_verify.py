@@ -244,7 +244,8 @@ def _emit_join_diag(vmid, progress):
 def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
                            expected_domain=None, expected_ipv6=None,
                            timeout=None, on_progress=None,
-                           expect_setup_reboot=False, join_meta=None):
+                           expect_setup_reboot=False, join_meta=None,
+                           observed=None):
     """Best-effort post-sysprep verification via the QEMU guest agent.
 
     Returns ``(summary, ok)``. ``ok`` is False when setup.ps1 never completed
@@ -263,6 +264,9 @@ def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
     summary includes an explicit WARNING so operators see join failure quickly.
     ``join_meta`` may also include ``domain_ou``. On a soft join failure,
     ``join-diag.txt`` is pulled into the job event log.
+
+    When ``observed`` is a dict, the IPv4 address seen through the guest agent
+    is stored in ``observed['ip']`` so the caller can persist it.
     """
     # Always wait for FirstLogon setup.ps1 — specialize hostname alone is not enough.
     # Domain join / pagefile trigger an extra reboot after setup — allow more time.
@@ -513,6 +517,8 @@ def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
             domain_ok = False
 
     ok = hostname_ok and ip_ok and ipv6_ok and domain_ok
+    if observed is not None and found_ip:
+        observed['ip'] = found_ip
     return "; ".join(parts), ok
 
 

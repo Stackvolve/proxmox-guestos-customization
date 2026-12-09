@@ -358,3 +358,21 @@ def test_read_join_diag_missing_and_text(monkeypatch):
     text = sv._read_join_diag(1)
     assert 'target_ou=(empty)' in text
     assert 'is not an OU' in text
+
+
+def test_verify_reports_observed_dhcp_ip(monkeypatch):
+    interfaces = {
+        'result': [{
+            'ip-addresses': [
+                {'ip-address-type': 'ipv4', 'ip-address': '10.0.0.9'},
+            ],
+        }],
+    }
+    _patch_verify_deps(monkeypatch, interfaces)
+    observed = {}
+    summary, ok = ca._verify_sysprep_result(
+        126, 'LABTEST01', expected_ip=None, timeout=15, observed=observed,
+    )
+    assert ok is True
+    assert 'DHCP IP=10.0.0.9' in summary
+    assert observed == {'ip': '10.0.0.9'}

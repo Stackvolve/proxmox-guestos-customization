@@ -87,3 +87,34 @@ def test_verify_linux_result_fails_only_missing_mount(monkeypatch):
     assert ok is False
     assert 'mount /data' in summary
     assert 'mount /opt/data missing' in summary
+
+
+def test_verify_linux_result_reports_observed_ip(monkeypatch):
+    from app import linux_verify as lv
+
+    monkeypatch.setattr(lv, '_guest_ipv4_ipv6', lambda *_a, **_k: (['192.0.2.10'], []))
+    monkeypatch.setattr(lv, '_verify_linux_hostname', lambda *_a, **_k: ('linux-test', True))
+    monkeypatch.setattr(lv.time, 'sleep', lambda *_a, **_k: None)
+
+    observed = {}
+    summary, ok = verify_linux_result(
+        1, {'hostname': 'linux-test', 'use_dhcp': True}, timeout=1, observed=observed,
+    )
+    assert ok is True
+    assert 'DHCP 192.0.2.10' in summary
+    assert observed == {'ip': '192.0.2.10'}
+
+
+def test_verify_linux_result_no_ip_leaves_observed_empty(monkeypatch):
+    from app import linux_verify as lv
+
+    monkeypatch.setattr(lv, '_guest_ipv4_ipv6', lambda *_a, **_k: ([], []))
+    monkeypatch.setattr(lv, '_verify_linux_hostname', lambda *_a, **_k: ('linux-test', True))
+    monkeypatch.setattr(lv.time, 'sleep', lambda *_a, **_k: None)
+
+    observed = {}
+    _summary, ok = verify_linux_result(
+        1, {'hostname': 'linux-test', 'use_dhcp': True}, timeout=1, observed=observed,
+    )
+    assert ok is False
+    assert observed == {}

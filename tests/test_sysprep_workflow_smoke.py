@@ -92,6 +92,9 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
     ):
         if on_progress:
             on_progress('verify mock ok')
+        observed = kwargs.get('observed')
+        if observed is not None:
+            observed['ip'] = '192.0.2.55'
         return ('hostname=SMOKE01 ip=dhcp domain=-', True)
 
     def _noop_tag(*args, **kwargs):
@@ -199,6 +202,8 @@ def test_sysprep_workflow_mocked_success(app, monkeypatch):
         assert task.status == 'SUCCESS'
         assert task.progress == 100
         assert task.result_vmid == 9055
+        assert task.result_ip_address == '192.0.2.55'
+        assert task.to_dict()['result_ip_address'] == '192.0.2.55'
         assert 'SMOKE01' in (task.message or '')
         assert calls['clone'] == 1
         assert calls['write_files'] == 1

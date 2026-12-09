@@ -59,10 +59,12 @@ def _patch_linux_side_effects(monkeypatch, *, clone_vmid=9137):
             on_progress('guest agent mock ok')
         return True
 
-    def _verify(vmid, data, timeout=600, on_progress=None):
+    def _verify(vmid, data, timeout=600, on_progress=None, observed=None):
         calls['verify'] += 1
         if on_progress:
             on_progress('verify mock ok')
+        if observed is not None:
+            observed['ip'] = '192.168.123.200'
         return ('hostname linux-smoke; static 192.168.123.200', True)
 
     def _noop_tag(*args, **kwargs):
@@ -115,6 +117,7 @@ def test_linux_cloudinit_workflow_success(client, monkeypatch, app):
         assert task.status == 'SUCCESS'
         assert task.progress == 100
         assert task.result_vmid == 9137
+        assert task.result_ip_address == '192.168.123.200'
     assert calls['clone'] == 1
     assert calls['cloudinit'] == 1
     assert calls['power_on'] == [9137]
