@@ -309,6 +309,13 @@ or bulk start. See [BULK_PROVISIONING.md](BULK_PROVISIONING.md) and
 3. You are redirected to **Change Password** — replace the default before the UI allows provisioning (`GET /api/health` with your API token reports `checks.default_password`; anonymous callers do not see it).
 4. Optionally run one **Clone + Sysprep** from a Windows template to validate.
 
+Failed logins are throttled per client IP: after `LOGIN_MAX_FAILURES` (default
+`5`) wrong passwords within `LOGIN_LOCKOUT_SECONDS` (default `300`), `/login`
+returns **429** with `Retry-After` for that IP until the window ends; a
+successful login resets the counter. Set either to `0` to disable. Behind Caddy
+or another proxy set `BEHIND_REVERSE_PROXY=True`, otherwise all clients share
+the proxy's address and therefore one counter.
+
 Set `REDIS_PASSWORD` in `.env` for non-lab deploys. Air-gap: add
 `docker-compose.offline.yml` (`pull_policy: never`) after `docker load`.
 

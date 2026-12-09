@@ -26,6 +26,9 @@ from app.models import User
 
 @pytest.fixture()
 def app():
+    from app import login_throttle
+
+    login_throttle.reset_all_local()
     flask_app.config.update(TESTING=True)
     with flask_app.app_context():
         db.create_all()

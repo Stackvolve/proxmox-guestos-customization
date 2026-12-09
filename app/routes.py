@@ -1,4 +1,4 @@
-from flask import render_template, request, Response, redirect, url_for, json, jsonify, flash
+from flask import render_template, request, Response, redirect, url_for, json, jsonify, flash, make_response
 from app import app, db, celery, login_manager, csrf
 from app.proxmox import (
     get_template_vms,
@@ -26,6 +26,7 @@ from app.windows_identity import (
     DEFAULT_LOCALE,
     DEFAULT_WORKGROUP,
 )
+from app import login_throttle
 from app.api_auth import (
     login_or_api_token_required,
     request_has_valid_api_token,
@@ -340,13 +341,27 @@ def login():
             return redirect(url_for('change_password'))
         return redirect(url_for('index'))
     if request.method == 'POST':
+        client = login_throttle.client_key()
+        wait = login_throttle.retry_after(client)
+        if wait:
+            # Refuse before the (deliberately slow) password check.
+            minutes = max(1, (wait + 59) // 60)
+            flash(
+                f'Too many failed login attempts. Try again in {minutes} minute'
+                f'{"s" if minutes != 1 else ""}.'
+            )
+            resp = make_response(render_template('login.html'), 429)
+            resp.headers['Retry-After'] = str(wait)
+            return resp
         user = User.query.get(1)  # Assuming user with id 1 exists
-        if user and user.check_password(request.form['password']):
+        if user and user.check_password(request.form.get('password') or ''):
+            login_throttle.reset(client)
             login_user(user)
             if _user_has_default_password(user) and not app.config.get('TESTING'):
                 flash('Change the default password before using GuestOS.', 'warning')
                 return redirect(url_for('change_password'))
             return redirect(url_for('index'))
+        login_throttle.record_failure(client)
         flash('Invalid password')
     return render_template('login.html')
 

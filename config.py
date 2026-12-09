@@ -106,6 +106,19 @@ CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', 'redis://localho
 # Reverse Proxy Setup
 BEHIND_REVERSE_PROXY = os.environ.get('BEHIND_REVERSE_PROXY', 'False').lower() in ('true', '1', 't')
 
+# Failed-login throttling (per client IP; see app/login_throttle.py).
+# After LOGIN_MAX_FAILURES failures within LOGIN_LOCKOUT_SECONDS, /login returns
+# 429 for that IP until the window expires. 0 for either disables throttling.
+def _int_env(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+LOGIN_MAX_FAILURES = _int_env('LOGIN_MAX_FAILURES', 5)
+LOGIN_LOCKOUT_SECONDS = _int_env('LOGIN_LOCKOUT_SECONDS', 300)
+
 # Optional URL path prefix when mounted under a subpath (e.g. /guestos).
 # Leave empty when the reverse proxy serves GuestOS at the site root.
 GUESTOS_PATH_PREFIX = (os.environ.get('GUESTOS_PATH_PREFIX') or '').strip().rstrip('/')
