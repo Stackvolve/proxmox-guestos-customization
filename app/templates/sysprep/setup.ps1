@@ -131,7 +131,35 @@ function Clear-GuestOsWinlogonSecrets {
         Set-ItemProperty -Path $winlogon -Name AutoAdminLogon -Value '0' -ErrorAction SilentlyContinue
         Set-ItemProperty -Path $winlogon -Name AutoLogonCount -Value 0 -Type DWord -ErrorAction SilentlyContinue
         Remove-ItemProperty -Path $winlogon -Name DefaultPassword -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $winlogon -Name ForceAutoLogon -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $winlogon -Name AutoLogonSID -ErrorAction SilentlyContinue
+        # Win11 OOBE queues a first sign-in for the account it created
+        # (GuestOSOobe). Once that account is removed, a stale DefaultUserName
+        # makes LogonUI show "The user name or password is incorrect."
+        $du = (Get-ItemProperty -Path $winlogon -Name DefaultUserName -ErrorAction SilentlyContinue).DefaultUserName
+        if ($du -and -not (Get-LocalUser -Name $du -ErrorAction SilentlyContinue)) {
+            Set-ItemProperty -Path $winlogon -Name DefaultUserName -Value 'Administrator' -ErrorAction SilentlyContinue
+        }
     } catch {}
+}
+function Remove-GuestOsOobeProfiles([int]$Attempts = 1) {
+    # OOBE accounts' profiles (folder + ProfileList entry). Matched by path, so
+    # it also works after the account is gone. A profile that was just signed
+    # out can stay loaded for a while: retry, and run again after the reboot.
+    for ($i = 1; $i -le $Attempts; $i++) {
+        $left = @(Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue |
+            Where-Object { -not $_.Special -and $_.LocalPath -match '\\(defaultuser\d+|GuestOSOobe)$' })
+        if ($left.Count -eq 0) { return }
+        foreach ($prof in $left) {
+            try {
+                $prof | Remove-CimInstance -ErrorAction Stop
+                Write-Output "setup.ps1: Removed OOBE profile $($prof.LocalPath)."
+            } catch {
+                Write-Output "setup.ps1: OOBE profile $($prof.LocalPath) busy (attempt $i/$Attempts): $($_.Exception.Message)"
+            }
+        }
+        if ($i -lt $Attempts) { Start-Sleep -Seconds 10 }
+    }
 }
 function Invoke-GuestOsHidden([string]$CommandLine) {
     # wscript.exe is a Windows-subsystem host; Run style 0 creates no console.
@@ -205,6 +233,7 @@ function Wait-GuestOsNetworkReady {
 # After an intentional pagefile/domain reboot, finalize done and exit (no re-run).
 if (Test-GuestOsPendingReboot) {
     Write-Output "setup.ps1: pending_reboot observed -- marking setup done."
+    Remove-GuestOsOobeProfiles -Attempts 3
     Write-GuestOsSetupMarker -Status done -Detail 'ok-after-reboot'
     Scrub-GuestOsSetupArtifacts
     Disable-GuestOsSetupTask
@@ -641,6 +670,96 @@ foreach ($nic in $nics) {
 }
 Write-Output "setup.ps1: Network configuration complete."
 
+# --- Wait for Windows OOBE -------------------------------------------------
+# The SYSTEM AtStartup task can start while client OOBE is still finishing
+# (it signs in GuestOSOobe and may reboot once). Removing the OOBE accounts or
+# joining the domain underneath it broke OOBE ("Something went wrong / REBOOT"),
+# made Add-Computer fail with 0x52e, signed out the first interactive logon and
+# left LogonUI retrying the deleted account. Network setup above is safe during
+# OOBE; everything below waits for it. If OOBE needs its own reboot, this
+# script is killed and the AtStartup task runs it again afterwards.
+function Test-GuestOsOobeComplete {
+    try {
+        $state = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State' -ErrorAction Stop).ImageState
+        $setup = Get-ItemProperty 'HKLM:\SYSTEM\Setup' -ErrorAction Stop
+        return ($state -eq 'IMAGE_STATE_COMPLETE') -and
+            ([int]$setup.OOBEInProgress -eq 0) -and ([int]$setup.SystemSetupInProgress -eq 0)
+    } catch {
+        return $true  # keys unreadable: do not block setup on it
+    }
+}
+function Wait-GuestOsOobeComplete([int]$TimeoutSeconds = 900) {
+    # Stopwatch, not Get-Date: the guest clock is often corrected during OOBE.
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $n = 0
+    while (-not (Test-GuestOsOobeComplete)) {
+        if ($sw.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+            Write-Output "setup.ps1: OOBE still in progress after ${TimeoutSeconds}s; continuing anyway."
+            return
+        }
+        if (($n % 6) -eq 0) {
+            $st = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State' -ErrorAction SilentlyContinue).ImageState
+            Write-Output "setup.ps1: waiting for Windows OOBE to finish (ImageState=$st, $([int]$sw.Elapsed.TotalSeconds)s)..."
+        }
+        $n++
+        Start-Sleep -Seconds 10
+    }
+    Write-Output "setup.ps1: OOBE complete (waited $([int]$sw.Elapsed.TotalSeconds)s)."
+}
+function Close-GuestOsUserSessions([string[]]$Names) {
+    # Sign out sessions of accounts about to be removed (e.g. OOBE's automatic
+    # GuestOSOobe sign-in). quser exits non-zero with no sessions: run via cmd.
+    try {
+        $lines = @(cmd.exe /c 'quser 2>nul')
+    } catch {
+        return
+    }
+    foreach ($line in ($lines | Select-Object -Skip 1)) {
+        $cols = @(($line.Trim() -replace '^>', '') -split '\s+')
+        if ($cols.Count -lt 2 -or ($Names -notcontains $cols[0])) { continue }
+        $sid = $cols[1..([Math]::Min(2, $cols.Count - 1))] | Where-Object { $_ -match '^\d+$' } | Select-Object -First 1
+        if ($sid) {
+            Write-Output "setup.ps1: Signing out session $sid of '$($cols[0])' before removing the account."
+            try { cmd.exe /c "logoff $sid 2>nul" | Out-Null } catch {}
+            Start-Sleep -Seconds 5
+        }
+    }
+}
+function Get-GuestOsSessionUsers {
+    # User names with a session (quser exits non-zero with none: run via cmd).
+    try { $lines = @(cmd.exe /c 'quser 2>nul') } catch { return @() }
+    @($lines | Select-Object -Skip 1 | ForEach-Object {
+        (($_.Trim() -replace '^>', '') -split '\s+')[0]
+    } | Where-Object { $_ })
+}
+function Wait-GuestOsOobeSessionEnd([int]$TimeoutSeconds = 600) {
+    # ImageState reads COMPLETE while Windows is still showing OOBE pages in its
+    # own defaultuserN session. Signing that session out makes Windows start it
+    # again and finish the rest at the first real sign-in (which then logs the
+    # user out). Wait for it to end by itself; sign out only after the timeout.
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $n = 0
+    while ($true) {
+        $oobe = @(Get-GuestOsSessionUsers | Where-Object { $_ -match '^defaultuser\d+$' })
+        if ($oobe.Count -eq 0) {
+            Write-Output "setup.ps1: OOBE session ended (waited $([int]$sw.Elapsed.TotalSeconds)s)."
+            return
+        }
+        if ($sw.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+            Write-Output "setup.ps1: OOBE session ($($oobe -join ', ')) still open after ${TimeoutSeconds}s; signing it out."
+            return
+        }
+        if (($n % 6) -eq 0) {
+            Write-Output "setup.ps1: waiting for the OOBE session ($($oobe -join ', ')) to end ($([int]$sw.Elapsed.TotalSeconds)s)..."
+        }
+        $n++
+        Start-Sleep -Seconds 10
+    }
+}
+# Called bare: Write-Output inside them is their log, which "$null =" would discard.
+Wait-GuestOsOobeComplete
+Wait-GuestOsOobeSessionEnd
+
 # --- Local accounts --------------------------------------------------------
 # Sysprep /generalize does NOT remove accounts that existed on the template
 # (e.g. an interactive "rl" user). Unattend also creates GuestOSOobe so client
@@ -662,21 +781,49 @@ $keepLocalUsers = @(
     'DefaultAccount',
     'WDAGUtilityAccount'
 )
-Get-LocalUser | Where-Object { $keepLocalUsers -notcontains $_.Name } | ForEach-Object {
-    Write-Output "setup.ps1: Removing leftover local user '$($_.Name)'."
+# Snapshot first: removing users while Get-LocalUser is still enumerating
+# ended the enumeration early and skipped later names (template user "rl").
+$removeLocalUsers = @(Get-LocalUser | Where-Object { $keepLocalUsers -notcontains $_.Name } |
+    Select-Object Name, @{n='Sid'; e={ $_.SID.Value }})
+Close-GuestOsUserSessions -Names @($removeLocalUsers | ForEach-Object { $_.Name })
+foreach ($u in $removeLocalUsers) {
+    Write-Output "setup.ps1: Removing leftover local user '$($u.Name)'."
     try {
-        Remove-LocalUser -Name $_.Name -ErrorAction Stop
+        Remove-LocalUser -Name $u.Name -ErrorAction Stop
     } catch {
-        Write-Output "setup.ps1: Could not remove '$($_.Name)': $($_.Exception.Message)"
+        Write-Output "setup.ps1: Could not remove '$($u.Name)': $($_.Exception.Message)"
     }
 }
-# Windows OOBE may leave defaultuser0 (disabled) plus a profile folder.
+# OOBE accounts (defaultuserN, GuestOSOobe): delete profile folder + ProfileList
+# entry together. Template users' profile folders are left in place.
+Remove-GuestOsOobeProfiles -Attempts 6
+# LogonUI remembers the OOBE session's account (".\defaultuser0") as the last
+# user; after the account is gone the sign-in screen would still offer it.
+try {
+    $logonUi = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI'
+    $removedNames = @($removeLocalUsers | ForEach-Object { $_.Name })
+    $lu = Get-ItemProperty -Path $logonUi -ErrorAction Stop
+    $lastName = ([string]$lu.LastLoggedOnSAMUser -split '\\')[-1]
+    if (($removedNames -contains $lastName) -or
+        ($removeLocalUsers | Where-Object { $_.Sid -and ($_.Sid -eq $lu.LastLoggedOnUserSID -or $_.Sid -eq $lu.SelectedUserSID) })) {
+        Write-Output "setup.ps1: Clearing LogonUI last user ($($lu.LastLoggedOnSAMUser))."
+        foreach ($v in 'LastLoggedOnUser', 'LastLoggedOnSAMUser', 'LastLoggedOnDisplayName',
+                       'LastLoggedOnUserSID', 'SelectedUserSID') {
+            Remove-ItemProperty -Path $logonUi -Name $v -ErrorAction SilentlyContinue
+        }
+    }
+} catch {}
+# Windows OOBE may leave a defaultuserN folder without a profile entry.
 Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -match '^defaultuser\d+$' } |
     ForEach-Object {
         Write-Output "setup.ps1: Removing leftover OOBE profile $($_.FullName)."
         Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
+
+# Drop any auto sign-in OOBE queued for the removed accounts now, before the
+# domain-join / pagefile reboot below (win11-logonui-bad-password).
+Clear-GuestOsWinlogonSecrets
 
 # Scrub plaintext admin password from answer files left on disk (Winlogon
 # DefaultPassword should already be absent without AutoLogon).
