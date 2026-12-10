@@ -29,7 +29,7 @@ def test_block_command_is_client_only_and_keeps_previous_policy():
     assert '$os.ProductType -ne 1' in script
     assert r'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore' in script
     assert 'AutoDownload -Value 2' in script
-    assert r'HKLM:\SOFTWARE\GuestOS\AppxGuard' in script and 'PrevAutoDownload' in script
+    assert r'HKLM:\SOFTWARE\GuestOSAppxGuard' in script and 'PrevAutoDownload' in script
     assert 'if (-not (Test-Path $policy)) { New-Item -Path $policy -Force' in script
     assert 'Stop-Service -Name InstallService' in script
     # Prevention only: nothing is removed before Sysprep.
@@ -149,3 +149,18 @@ def test_remediate_never_raises(monkeypatch):
     monkeypatch.setattr(ag, 'run_command_in_guest', _boom)
     pkgs, removed, failed = ag.remediate_unprovisioned_apps(9, '')
     assert pkgs == [PKG, BUNDLE] and removed == [] and len(failed) == 2
+
+
+def test_marker_key_survives_sysprep_file_write():
+    """Writing the sysprep files recreates HKLM\\SOFTWARE\\GuestOS with
+    New-Item -Force (wiping subkeys); the restore marker must live elsewhere."""
+    import inspect
+
+    import app.sysprep_render as sr
+
+    bs = chr(92)
+    script = _decode(ag.build_block_command())
+    assert "$mark = 'HKLM:" + bs + "SOFTWARE" + bs + "GuestOSAppxGuard'" in script
+    assert "SOFTWARE" + bs + "GuestOS" + bs not in script
+    src = inspect.getsource(sr)
+    assert ("New-Item -Path 'HKLM:" + bs * 2 + "SOFTWARE" + bs * 2 + "GuestOS' -Force") in src

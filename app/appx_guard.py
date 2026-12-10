@@ -12,7 +12,7 @@ Two parts, both only on client editions (``ProductType == 1``):
 
 1. ``block_store_updates`` (before Sysprep): set the Store ``AutoDownload``
    policy to 2 and stop the Store install service, remembering the previous
-   policy under ``HKLM\\SOFTWARE\\GuestOS\\AppxGuard``. ``setup.ps1``
+   policy under ``HKLM\\SOFTWARE\\GuestOSAppxGuard``. ``setup.ps1``
    restores it after Sysprep.
 2. ``remediate_unprovisioned_apps`` (after Sysprep failed): remove only the
    packages Sysprep itself named in its Panther log, so the caller can run
@@ -40,7 +40,9 @@ $ProgressPreference = 'SilentlyContinue'
 $os = Get-CimInstance Win32_OperatingSystem
 if ($os.ProductType -ne 1) { Write-Output 'GUESTOS_APPX skipped=server'; exit 0 }
 $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore'
-$mark = 'HKLM:\SOFTWARE\GuestOS\AppxGuard'
+# Own key, not under HKLM\SOFTWARE\GuestOS: writing the sysprep files later
+# recreates that key (New-Item -Force) and would wipe the marker.
+$mark = 'HKLM:\SOFTWARE\GuestOSAppxGuard'
 $prev = 'absent'
 try {
     if (Test-Path $mark) {

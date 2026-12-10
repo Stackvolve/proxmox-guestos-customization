@@ -748,7 +748,7 @@ def test_setup_ps1_restores_store_policy_after_oobe(join):
         _xml, ps1, _cmd = _render_sysprep_files(data)
     ps1 = ps1.decode('utf-8-sig')
     assert 'function Restore-GuestOsStorePolicy' in ps1
-    assert "$mark = 'HKLM:\\SOFTWARE\\GuestOS\\AppxGuard'" in ps1
+    assert "$mark = 'HKLM:\\SOFTWARE\\GuestOSAppxGuard'" in ps1
     main = ps1.index('\nRestore-GuestOsStorePolicy\n')
     # After OOBE has finished and accounts are cleaned up ...
     assert ps1.index('\nWait-GuestOsOobeSessionEnd\n') < main

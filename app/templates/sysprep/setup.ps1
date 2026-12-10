@@ -145,7 +145,7 @@ function Clear-GuestOsWinlogonSecrets {
 function Restore-GuestOsStorePolicy {
     # Undo the pre-Sysprep Store-app guard (app/appx_guard.py): put the Store
     # AutoDownload policy back to what the template had. Idempotent.
-    $mark = 'HKLM:\SOFTWARE\GuestOS\AppxGuard'
+    $mark = 'HKLM:\SOFTWARE\GuestOSAppxGuard'
     if (-not (Test-Path $mark)) { return }
     $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore'
     try {
