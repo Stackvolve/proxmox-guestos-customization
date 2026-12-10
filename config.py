@@ -146,6 +146,31 @@ try:
 except ValueError:
     SYSPREP_AGENT_STABLE_SECONDS = 60
 
+# How the Windows workflow decides the clone is ready for Sysprep:
+#   probe (default): check uptime, pending-reboot flags and TiWorker in the guest
+#                    (app/guest_readiness.py); SYSPREP_BOOT_SETTLE_SECONDS is the
+#                    grace period for a servicing flag that never clears.
+#   fixed:           previous behaviour, sleep SYSPREP_BOOT_SETTLE_SECONDS then
+#                    hold the agent for SYSPREP_AGENT_STABLE_SECONDS.
+SYSPREP_READINESS = (os.environ.get('SYSPREP_READINESS') or 'probe').strip().lower()
+if SYSPREP_READINESS not in ('probe', 'fixed'):
+    SYSPREP_READINESS = 'probe'
+try:
+    SYSPREP_MIN_UPTIME_SECONDS = max(0, int(os.environ.get('SYSPREP_MIN_UPTIME_SECONDS') or '60'))
+except ValueError:
+    SYSPREP_MIN_UPTIME_SECONDS = 60
+# Agent hold after Sysprep in probe mode (verify then polls setup.done itself).
+try:
+    SYSPREP_POST_AGENT_STABLE_SECONDS = max(
+        0, int(os.environ.get('SYSPREP_POST_AGENT_STABLE_SECONDS') or '20')
+    )
+except ValueError:
+    SYSPREP_POST_AGENT_STABLE_SECONDS = 20
+# Probe mode: if Windows still reports a pending reboot when the readiness wait
+# ends (a template captured mid-servicing), restart the clone once before
+# Sysprep so servicing completes and OOBE's update check does not hang.
+SYSPREP_RESTART_IF_PENDING = _env_bool('SYSPREP_RESTART_IF_PENDING', True)
+
 # Lab/smoke only: honor request fast_waits=true. Off by default in production.
 ALLOW_FAST_WAITS = _env_bool('ALLOW_FAST_WAITS', False)
 

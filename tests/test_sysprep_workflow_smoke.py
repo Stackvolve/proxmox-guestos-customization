@@ -43,6 +43,10 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
         'write_files': 0,
         'sysprep_cmd': 0,
         'sleeps': 0,
+        'ready': [],
+        'ready_pending': False,
+        'restarts': [],
+        'post_stable': [],
     }
 
     def _require_windows(vmid, **kwargs):
@@ -68,6 +72,13 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
             on_progress('guest agent mock ok')
         return True
 
+    def _ready(vmid, **kwargs):
+        calls['ready'].append(kwargs)
+        if kwargs.get('on_progress'):
+            kwargs['on_progress']('Windows ready (mock).')
+        return {'uptime': 200, 'guest_uptime': 200,
+                'pending': calls['ready_pending'], 'tiworker': False}
+
     def _write_files(vmid, unattended_xml, setup_ps1, setup_complete, **kwargs):
         calls['write_files'] += 1
         assert unattended_xml
@@ -79,6 +90,7 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
         assert 'sysprep.exe' in command.lower()
 
     def _power_cycle(task_id, vmid, progress_base=92, agent_stable_for=60):
+        calls['post_stable'].append(agent_stable_for)
         return True
 
     def _verify(
@@ -114,6 +126,13 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
     monkeypatch.setattr(ca, 'power_on_vm', _power_on)
     monkeypatch.setattr(ca.time, 'sleep', _sleep)
     monkeypatch.setattr(ca, 'wait_for_guest_agent', _wait_agent)
+    monkeypatch.setattr(ca, 'wait_for_windows_ready', _ready)
+
+    def _restart(vmid, state, on_progress=None, **kwargs):
+        calls['restarts'].append((vmid, state, kwargs))
+        return {'uptime': 80, 'guest_uptime': 80, 'pending': False, 'tiworker': False}
+
+    monkeypatch.setattr(ca, 'restart_windows_for_pending_reboot', _restart)
     monkeypatch.setattr(ca, '_ensure_server_product_key', lambda data, vmid: None)
     monkeypatch.setattr(ca, '_write_sysprep_files', _write_files)
     monkeypatch.setattr(ca, 'run_shutdown_command_in_guest', _run_shutdown)
@@ -209,7 +228,9 @@ def test_sysprep_workflow_mocked_success(app, monkeypatch):
         assert calls['write_files'] == 1
         assert calls['sysprep_cmd'] == 1
         assert 9055 in calls['power_on']
-        assert calls['sleeps'] >= 1  # initial boot-settle wait (mocked)
+        # Default probe mode: readiness check instead of the fixed boot-settle sleep.
+        assert len(calls['ready']) == 1
+        assert calls['sleeps'] == 0
 
 
 def test_sysprep_workflow_rejects_manage_disks_on_non_server(app, monkeypatch):
@@ -284,3 +305,80 @@ def test_sysprep_workflow_api_enqueues_then_mocked_task_succeeds(client, app, mo
         task = db.session.get(Task, task_id)
         assert task.status == 'SUCCESS'
         assert task.result_vmid == 9060
+
+
+def test_sysprep_workflow_probe_mode_skips_fixed_sleep(app, monkeypatch):
+    calls = _patch_workflow_side_effects(monkeypatch, clone_vmid=9071)
+    app.config['SYSPREP_READINESS'] = 'probe'
+    app.config['SYSPREP_BOOT_SETTLE_SECONDS'] = 180
+    app.config['SYSPREP_AGENT_STABLE_SECONDS'] = 60
+    app.config['SYSPREP_MIN_UPTIME_SECONDS'] = 60
+    app.config['SYSPREP_POST_AGENT_STABLE_SECONDS'] = 20
+    task_id = str(uuid.uuid4())
+    with app.app_context():
+        db.session.add(Task(id=task_id, name='Sysprep Workflow', description='probe'))
+        db.session.commit()
+        sysprep_workflow_task.run(task_id, _workflow_data())
+        task = db.session.get(Task, task_id)
+        assert task.status == 'SUCCESS'
+    assert len(calls['ready']) == 1
+    kw = calls['ready'][0]
+    assert kw['min_uptime'] == 60
+    assert kw['pending_grace'] == 180  # never slower than the old fixed sleep
+    assert kw['agent_stable'] == 15
+    assert calls['post_stable'] == [20]
+    assert calls['sleeps'] == 0  # no fixed 180s sleep
+
+
+def test_sysprep_workflow_fixed_mode_keeps_old_waits(app, monkeypatch):
+    calls = _patch_workflow_side_effects(monkeypatch, clone_vmid=9072)
+    app.config['SYSPREP_READINESS'] = 'fixed'
+    app.config['SYSPREP_BOOT_SETTLE_SECONDS'] = 180
+    app.config['SYSPREP_AGENT_STABLE_SECONDS'] = 60
+    task_id = str(uuid.uuid4())
+    try:
+        with app.app_context():
+            db.session.add(Task(id=task_id, name='Sysprep Workflow', description='fixed'))
+            db.session.commit()
+            sysprep_workflow_task.run(task_id, _workflow_data())
+            assert db.session.get(Task, task_id).status == 'SUCCESS'
+        assert calls['ready'] == []
+        assert calls['sleeps'] >= 1
+        assert calls['post_stable'] == [60]
+    finally:
+        app.config['SYSPREP_READINESS'] = 'probe'
+
+
+def test_sysprep_workflow_restarts_once_when_reboot_pending(app, monkeypatch):
+    calls = _patch_workflow_side_effects(monkeypatch, clone_vmid=9073)
+    calls['ready_pending'] = True
+    app.config['SYSPREP_READINESS'] = 'probe'
+    app.config['SYSPREP_RESTART_IF_PENDING'] = True
+    task_id = str(uuid.uuid4())
+    with app.app_context():
+        db.session.add(Task(id=task_id, name='Sysprep Workflow', description='pending'))
+        db.session.commit()
+        sysprep_workflow_task.run(task_id, _workflow_data())
+        assert db.session.get(Task, task_id).status == 'SUCCESS'
+    assert len(calls['restarts']) == 1
+    vmid, state, kw = calls['restarts'][0]
+    assert vmid == 9073 and state['pending'] is True
+    assert kw['min_uptime'] == calls['ready'][0]['min_uptime']
+
+
+def test_sysprep_workflow_no_restart_when_disabled_or_clean(app, monkeypatch):
+    calls = _patch_workflow_side_effects(monkeypatch, clone_vmid=9074)
+    app.config['SYSPREP_READINESS'] = 'probe'
+    try:
+        for pending, enabled in ((False, True), (True, False)):
+            calls['ready_pending'] = pending
+            app.config['SYSPREP_RESTART_IF_PENDING'] = enabled
+            task_id = str(uuid.uuid4())
+            with app.app_context():
+                db.session.add(Task(id=task_id, name='Sysprep Workflow', description='x'))
+                db.session.commit()
+                sysprep_workflow_task.run(task_id, _workflow_data())
+                assert db.session.get(Task, task_id).status == 'SUCCESS'
+        assert calls['restarts'] == []
+    finally:
+        app.config['SYSPREP_RESTART_IF_PENDING'] = True

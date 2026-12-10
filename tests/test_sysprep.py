@@ -529,6 +529,69 @@ def test_dhcp_with_dns_override_sets_servers():
 
 # --- Domain join ------------------------------------------------------------
 
+def test_setup_ps1_clears_autologon_before_domain_join_reboot():
+    """win11-logonui-bad-password: OOBE's queued sign-in for the removed
+    GuestOSOobe account must be cleared before the join reboot, not after."""
+    data = _base_data()
+    data.update(join_domain=True, domain_name='lab.test',
+                domain_username='joiner@lab.test', domain_password='p')
+    _prepare_domain_join(data)
+    with flask_app.app_context():
+        _validate_sysprep_network(data)
+        _xml, ps1, _cmd = _render_sysprep_files(data)
+    ps1 = ps1.decode('utf-8-sig')
+    body = ps1.split('function Clear-GuestOsWinlogonSecrets', 1)[1]
+    remove_users = body.index('Remove-LocalUser')
+    first_clear = body.index('Clear-GuestOsWinlogonSecrets', remove_users)
+    join_reboot = body.index("$rebootDetail = 'domain-join'")
+    assert remove_users < first_clear < join_reboot
+    assert 'DefaultUserName' in ps1 and 'ForceAutoLogon' in ps1
+
+
+def test_setup_ps1_waits_for_oobe_before_accounts_and_join():
+    """Win11: account cleanup / Add-Computer under a running OOBE broke OOBE,
+    failed the join with 0x52e and signed out the first logon."""
+    data = _base_data()
+    data.update(join_domain=True, domain_name='lab.test',
+                domain_username='joiner@lab.test', domain_password='p')
+    _prepare_domain_join(data)
+    with flask_app.app_context():
+        _validate_sysprep_network(data)
+        _xml, ps1, _cmd = _render_sysprep_files(data)
+    ps1 = ps1.decode('utf-8-sig')
+    assert "IMAGE_STATE_COMPLETE" in ps1 and 'OOBEInProgress' in ps1
+    assert 'Stopwatch' in ps1  # clock jumps during OOBE must not end the wait
+    assert '$null = Wait-GuestOsOobeComplete' not in ps1  # would swallow its log
+    wait_call = ps1.index('\nWait-GuestOsOobeComplete\n')
+    assert ps1.index('Network configuration complete') < wait_call
+    assert wait_call < ps1.index('Close-GuestOsUserSessions -Names')
+    # The OOBE (defaultuserN) session must end by itself before any sign-out.
+    session_wait = ps1.index('\nWait-GuestOsOobeSessionEnd\n')
+    assert wait_call < session_wait < ps1.index('Close-GuestOsUserSessions -Names')
+    assert "'^defaultuser\\d+$'" in ps1
+    assert ps1.index('Close-GuestOsUserSessions -Names') < ps1.index('Remove-LocalUser -Name')
+    assert wait_call < ps1.index('Add-Computer -DomainName')
+    assert "cmd.exe /c 'quser 2>nul'" in ps1
+
+
+def test_setup_ps1_workgroup_also_waits_for_oobe():
+    data = _base_data()
+    with flask_app.app_context():
+        _validate_sysprep_network(data)
+        _xml, ps1, _cmd = _render_sysprep_files(data)
+    ps1 = ps1.decode('utf-8-sig')
+    assert ps1.index('\nWait-GuestOsOobeComplete\n') < ps1.index('Remove-LocalUser -Name')
+    # Remove from a snapshot (live enumeration skipped later users such as "rl").
+    assert 'foreach ($u in $removeLocalUsers)' in ps1
+    assert 'Get-LocalUser | Where-Object { $keepLocalUsers -notcontains $_.Name } | ForEach-Object' not in ps1
+    # OOBE profiles and the LogonUI last-user pointer are cleaned up.
+    assert 'Remove-CimInstance' in ps1 and 'LastLoggedOnSAMUser' in ps1
+    # A just-signed-out OOBE profile can be busy: retried, and again after reboot.
+    assert 'Remove-GuestOsOobeProfiles -Attempts 6' in ps1
+    after_reboot = ps1.split("pending_reboot observed", 1)[1].split('exit 0', 1)[0]
+    assert 'Remove-GuestOsOobeProfiles' in after_reboot
+
+
 def test_domain_join_packs_credentials_as_base64_json():
     data = _base_data()
     data.update(join_domain=True, domain_name='CORP.Example.com',
