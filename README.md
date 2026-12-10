@@ -263,6 +263,7 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `SYSPREP_READINESS` | `probe` | `probe`: wait until Windows reports uptime, no pending reboot and no TiWorker before Sysprep. `fixed`: previous sleep-based waits |
 | `SYSPREP_MIN_UPTIME_SECONDS` / `SYSPREP_POST_AGENT_STABLE_SECONDS` | `60` / `20` | `probe` mode: minimum uptime before Sysprep / agent hold after Sysprep |
 | `SYSPREP_RESTART_IF_PENDING` | `true` | `probe` mode: if Windows still reports a pending reboot after the readiness wait (template captured mid-servicing), restart the clone once before Sysprep. Fixing the template removes the extra restart. |
+| `SYSPREP_APPX_GUARD` | `true` | Windows 10/11 clones: block Store auto-updates before Sysprep (restored by `setup.ps1` afterwards). If Sysprep still fails with "installed for a user, but not provisioned for all users" (0x80073cf2), remove exactly the apps Sysprep named and run Sysprep once more. Server editions are skipped. |
 
 Proxmox privilege checklist: [docs/INSTALL.md](docs/INSTALL.md#proxmox-privileges).
 

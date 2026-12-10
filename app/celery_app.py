@@ -55,6 +55,7 @@ from app.sysprep_verify import (
     _verify_disks,
 )
 from app.guest_readiness import restart_windows_for_pending_reboot, wait_for_windows_ready
+from app.appx_guard import block_store_updates, remediate_unprovisioned_apps, summarize_block
 from app.sysprep_power import (
     _guest_agent_responsive,
     _wait_for_vm_stopped,
@@ -427,6 +428,16 @@ def sysprep_workflow_task(self, task_id, data):
                     )
                 update_task_progress(task_id, 70, "QEMU Guest Agent is ready.")
 
+                # Windows client: stop Store app updates so no user-only app
+                # update lands before Sysprep (SysprepGeneralizeValidate).
+                appx_guard = _as_bool(app.config.get('SYSPREP_APPX_GUARD'), True)
+                if appx_guard:
+                    appx_result = block_store_updates(
+                        new_vmid,
+                        on_progress=lambda msg: update_task_progress(task_id, 74, msg),
+                    )
+                    update_task_progress(task_id, 75, summarize_block(appx_result))
+
                 if _task_cancelled(task_id):
                     _abandon_cancelled_clone(task_id, vmid=new_vmid, hostname=hostname, data=data)
                     return
@@ -494,14 +505,41 @@ def sysprep_workflow_task(self, task_id, data):
                     new_vmid,
                 )
 
-                try:
-                    power_ok = _complete_sysprep_power_cycle(
-                        task_id, new_vmid, progress_base=92, agent_stable_for=post_agent_stable
-                    )
-                except SysprepGuestFailed as e:
+                power_ok = None
+                sysprep_failure = None
+                for sysprep_attempt in (1, 2):
+                    try:
+                        power_ok = _complete_sysprep_power_cycle(
+                            task_id, new_vmid, progress_base=92, agent_stable_for=post_agent_stable
+                        )
+                        sysprep_failure = None
+                        break
+                    except SysprepGuestFailed as e:
+                        sysprep_failure = e
+                        if sysprep_attempt > 1 or not appx_guard:
+                            break
+                        # Once: remove exactly the user-only Store apps Sysprep
+                        # named (0x80073cf2), then run Sysprep again.
+                        _pkgs, removed, failed = remediate_unprovisioned_apps(
+                            new_vmid,
+                            str(e),
+                            on_progress=lambda msg: update_task_progress(task_id, 90, msg),
+                        )
+                        if not removed:
+                            break
+                        update_task_progress(
+                            task_id,
+                            90,
+                            f"Removed {len(removed)} user-only Store app(s): "
+                            + ', '.join(removed[:5])
+                            + (f"; {len(failed)} could not be removed" if failed else '')
+                            + '. Running Sysprep again...',
+                        )
+                        run_shutdown_command_in_guest(new_vmid, sysprep_command)
+                if sysprep_failure is not None:
                     _fail_sysprep_task(
                         task_id,
-                        str(e),
+                        str(sysprep_failure),
                         vmid=new_vmid,
                         hostname=hostname,
                         error_code='sysprep_guest_failed',

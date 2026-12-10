@@ -170,6 +170,10 @@ except ValueError:
 # ends (a template captured mid-servicing), restart the clone once before
 # Sysprep so servicing completes and OOBE's update check does not hang.
 SYSPREP_RESTART_IF_PENDING = _env_bool('SYSPREP_RESTART_IF_PENDING', True)
+# Store-app guard on Windows client clones (app/appx_guard.py): block Store
+# auto-update before Sysprep; if Sysprep rejects user-only Store apps, remove
+# exactly the ones it named and run Sysprep once more.
+SYSPREP_APPX_GUARD = _env_bool('SYSPREP_APPX_GUARD', True)
 
 # Lab/smoke only: honor request fast_waits=true. Off by default in production.
 ALLOW_FAST_WAITS = _env_bool('ALLOW_FAST_WAITS', False)
