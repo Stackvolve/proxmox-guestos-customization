@@ -7,6 +7,15 @@ confirms the check.
 When running smoke tests, also see [VALIDATED_MATRIX.md](VALIDATED_MATRIX.md)
 and [AD_VALIDATION.md](AD_VALIDATION.md).
 
+The commands below use the smoke runner
+[`scripts/smoke/guestos_smoke.py`](../scripts/smoke/guestos_smoke.py)
+(stdlib only; `--help` lists every option). Run it from the repo root as
+`venv/bin/python scripts/smoke/guestos_smoke.py …`. It reads `.env`, prompts
+for the Windows and domain-join passwords (or takes `SMOKE_ADMIN_PASSWORD` /
+`SMOKE_DOMAIN_PASSWORD` from the environment) and writes masked logs to
+`tmp/smoke-logs/<timestamp>/`. Windows 11 and Server 2025 runs need
+`--cores 4` (or 6) and `--ram 8192`.
+
 ## Open
 
 | ID | Item | Why | How to verify |
