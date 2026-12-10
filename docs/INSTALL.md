@@ -215,7 +215,7 @@ the usual gap is **guest agent file-write / exec**.
 # Example path — any durable directory is fine
 sudo mkdir -p /opt/proxmox-guestos-customization
 sudo chown "$USER":"$USER" /opt/proxmox-guestos-customization
-git clone https://github.com/RobertLukan/proxmox-guestos-customization.git \
+git clone https://github.com/Stackvolve/proxmox-guestos-customization.git \
   /opt/proxmox-guestos-customization
 cd /opt/proxmox-guestos-customization
 ```
@@ -263,14 +263,14 @@ Compose **v2** required (see [Packages / tools](#packages--tools-guestos-host)).
 **Preferred — pull from GHCR** (image published on each `v*` release):
 
 ```bash
-export GUESTOS_VERSION=2.8.6   # pin; both 2.8.6 and v2.8.6 tags exist on GHCR
+export GUESTOS_VERSION=2.8.7   # pin; both 2.8.7 and v2.8.7 tags exist on GHCR
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 # Podman: podman compose -f docker-compose.yml -f docker-compose.ghcr.yml …
 ```
 
-Image: `ghcr.io/robertlukan/proxmox-guestos-customization` —
-[package page](https://github.com/RobertLukan/proxmox-guestos-customization/pkgs/container/proxmox-guestos-customization).
+Image: `ghcr.io/stackvolve/proxmox-guestos-customization` —
+[package page](https://github.com/orgs/Stackvolve/packages/container/package/proxmox-guestos-customization).
 If pulls fail with 403/404 on a public repo, open the package → **Package settings** →
 set visibility to **Public** (needed once after the first publish).
 
@@ -306,8 +306,15 @@ or bulk start. See [BULK_PROVISIONING.md](BULK_PROVISIONING.md) and
 
 1. Open `https://<GUESTOS_TLS_HOST>/` (or `http://127.0.0.1:5001` on a trusted host — Caddy/TLS is optional).
 2. Log in with the default password **`changeme`**.
-3. You are redirected to **Change Password** — replace the default before the UI allows provisioning (`GET /api/health` reports `checks.default_password`).
+3. You are redirected to **Change Password** — replace the default before the UI allows provisioning (`GET /api/health` with your API token reports `checks.default_password`; anonymous callers do not see it).
 4. Optionally run one **Clone + Sysprep** from a Windows template to validate.
+
+Failed logins are throttled per client IP: after `LOGIN_MAX_FAILURES` (default
+`5`) wrong passwords within `LOGIN_LOCKOUT_SECONDS` (default `300`), `/login`
+returns **429** with `Retry-After` for that IP until the window ends; a
+successful login resets the counter. Set either to `0` to disable. Behind Caddy
+or another proxy set `BEHIND_REVERSE_PROXY=True`, otherwise all clients share
+the proxy's address and therefore one counter.
 
 Set `REDIS_PASSWORD` in `.env` for non-lab deploys. Air-gap: add
 `docker-compose.offline.yml` (`pull_policy: never`) after `docker load`.

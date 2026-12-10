@@ -12,6 +12,8 @@ and [AD_VALIDATION.md](AD_VALIDATION.md).
 | ID | Item | Why | How to verify |
 |----|------|-----|----------------|
 | `ntp-pve-localtime` | Proxmox `localtime=1` on Windows templates | RTC semantics for Windows guests; currently unset on lab templates. | After setting on template(s), re-clone smoke once and confirm no clock jump vs domain. |
+| `win11-logonui-bad-password` | Win11 console shows **"The user name or password is incorrect."** after the domain-join reboot | Seen 2026-12-09 on template `121` (`SMKW12092341`, VLAN 5, DHCP `192.168.124.22`, `lab.test`, late `Add-Computer`, ODJ off). Job still SUCCESS; Server 2022 runs did not show it. Likely cause (unconfirmed): Win11 OOBE queues an automatic first sign-in for the temporary `GuestOSOobe` account, `setup.ps1` deletes that account, and LogonUI retries it after the reboot. | Run `tmp/smoke/guestos_smoke.py --windows 121 --vlan 5 --domain-name lab.test --domain-username … --dns-servers 192.168.124.191` **without** `--cleanup`. When the message appears, sign in as `.\Administrator` and check Security event 4625 (user/domain/logon type), Winlogon `AutoAdminLogon`/`DefaultUserName`/`DefaultDomainName`/`AutoLogonCount`, and LogonUI `LastLoggedOnUser`/`LastLoggedOnSAMUser`. If the failed logon is `GuestOSOobe`: clear those entries in `setup.ps1` where it removes `GuestOSOobe`, re-run, and confirm the console lands on a clean logon screen. Re-check with ODJ on as well (`odj-win11-real-ou-vlan5`). |
+| `odj-win11-real-ou-vlan5` | Win11 **Offline Domain Join** into a **real OU** on the new lab network (VLAN 5, DC `192.168.124.191`) | ODJ is the preferred join path (no credentials in the guest, no extra reboot) and production needs a real `OU=…` target, not `CN=Computers`. Earlier ODJ confirmations were on the old `192.168.123.x` network and mostly used the default container. | Prereqs: `DOMAIN_JOIN_ODJ=1` (+ `DOMAIN_JOIN_ODJ_TIMEOUT_SECONDS=60`) in `.env`, then `docker compose up -d`; the OU exists; a dedicated join account (not Domain Admin, e.g. `sccmjoin@lab.test`) with create-computer rights on that OU; the worker resolves the DC FQDN. Run `--windows 121 --vlan 5 --dns-servers 192.168.124.191 --domain-name lab.test --domain-username sccmjoin@lab.test --domain-ou "OU=…,DC=lab,DC=test"`. Expect `join-path: provision=odj`, SUCCESS line `domain[lab.test]: joined (lab.test, odj, …)`, no `pending reboot (domain-join)` wait, computer object created in that OU, and no `win11-logonui-bad-password` message. Repeat once with static IP. |
 
 ## Done (recent rounds)
 
@@ -37,6 +39,7 @@ and [AD_VALIDATION.md](AD_VALIDATION.md).
 
 ## Suggested next smoke sequence (when ready)
 
-1. Optionally set Proxmox `localtime=1` on Windows templates and re-check (**`ntp-pve-localtime`**).
-2. Optionally re-check Recycle Bin on D:/E: after disk smoke.
-3. Update this file: move open → done with host/VMID/date.
+1. Win11 + ODJ into a real OU on VLAN 5 (**`odj-win11-real-ou-vlan5`**), and while there confirm/fix the LogonUI message (**`win11-logonui-bad-password`**).
+2. Optionally set Proxmox `localtime=1` on Windows templates and re-check (**`ntp-pve-localtime`**).
+3. Optionally re-check Recycle Bin on D:/E: after disk smoke.
+4. Update this file: move open → done with host/VMID/date.

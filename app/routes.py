@@ -1,4 +1,4 @@
-from flask import render_template, request, Response, redirect, url_for, json, jsonify, flash
+from flask import render_template, request, Response, redirect, url_for, json, jsonify, flash, make_response
 from app import app, db, celery, login_manager, csrf
 from app.proxmox import (
     get_template_vms,
@@ -26,7 +26,12 @@ from app.windows_identity import (
     DEFAULT_LOCALE,
     DEFAULT_WORKGROUP,
 )
-from app.api_auth import login_or_api_token_required, with_session_csrf
+from app import login_throttle
+from app.api_auth import (
+    login_or_api_token_required,
+    request_has_valid_api_token,
+    with_session_csrf,
+)
 from app.remotes import resolve_pve_remote, attach_pve_override
 from app.launch_token import verify_launch_token
 from app.task_options import options_to_json
@@ -336,13 +341,27 @@ def login():
             return redirect(url_for('change_password'))
         return redirect(url_for('index'))
     if request.method == 'POST':
+        client = login_throttle.client_key()
+        wait = login_throttle.retry_after(client)
+        if wait:
+            # Refuse before the (deliberately slow) password check.
+            minutes = max(1, (wait + 59) // 60)
+            flash(
+                f'Too many failed login attempts. Try again in {minutes} minute'
+                f'{"s" if minutes != 1 else ""}.'
+            )
+            resp = make_response(render_template('login.html'), 429)
+            resp.headers['Retry-After'] = str(wait)
+            return resp
         user = User.query.get(1)  # Assuming user with id 1 exists
-        if user and user.check_password(request.form['password']):
+        if user and user.check_password(request.form.get('password') or ''):
+            login_throttle.reset(client)
             login_user(user)
             if _user_has_default_password(user) and not app.config.get('TESTING'):
                 flash('Change the default password before using GuestOS.', 'warning')
                 return redirect(url_for('change_password'))
             return redirect(url_for('index'))
+        login_throttle.record_failure(client)
         flash('Invalid password')
     return render_template('login.html')
 
@@ -481,6 +500,11 @@ def api_health():
     Also reports Celery worker/queue visibility (clone_queue / verify_queue).
     Missing workers degrade status so Compose/operators can spot stuck-at-95%
     verify handoffs early. Does not require Caddy/TLS.
+
+    The endpoint stays public for probes, but ``checks.default_password`` is
+    only included for a logged-in session or a valid API token: telling an
+    anonymous caller that the UI password is still the default tells an
+    attacker what to try, and the password-hash check is deliberately slow.
     """
     checks = {'app': 'ok'}
     status = 'ok'
@@ -523,13 +547,14 @@ def api_health():
         checks['verify_worker'] = 'skipped'
 
     # Default UI password still in use (ops risk; does not alone degrade readiness).
-    try:
-        user = User.query.get(1)
-        checks['default_password'] = (
-            'true' if (user and user.check_password('changeme')) else 'false'
-        )
-    except Exception:  # noqa: BLE001
-        checks['default_password'] = 'unknown'
+    # Authenticated callers only; see docstring.
+    if request_has_valid_api_token() or current_user.is_authenticated:
+        try:
+            checks['default_password'] = (
+                'true' if _user_has_default_password() else 'false'
+            )
+        except Exception:  # noqa: BLE001
+            checks['default_password'] = 'unknown'
 
     code = 200 if status == 'ok' else 503
     return jsonify({

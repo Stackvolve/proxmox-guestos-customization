@@ -12,7 +12,7 @@ Please **do not** open a public GitHub issue for security-sensitive reports.
 
 Preferred options:
 
-1. GitHub **[Private vulnerability reporting](https://github.com/RobertLukan/proxmox-guestos-customization/security/advisories/new)**
+1. GitHub **[Private vulnerability reporting](https://github.com/Stackvolve/proxmox-guestos-customization/security/advisories/new)**
    (Security → Advisories → Report a vulnerability), if enabled on the repo.
 2. Or open a **private** contact via the maintainer listed on the GitHub profile
    / repository — ask for a secure channel before sending secrets or exploit

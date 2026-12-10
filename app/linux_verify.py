@@ -140,7 +140,7 @@ echo ok
         )
 
 
-def verify_linux_result(vmid, data, timeout=600, on_progress=None):
+def verify_linux_result(vmid, data, timeout=600, on_progress=None, observed=None):
     """Return ``(summary, ok)`` after cloud-init network/hostname settle."""
     expected_hostname = data.get('hostname')
     expected_ip = None if data.get('use_dhcp') else data.get('ip_address')
@@ -247,6 +247,8 @@ def verify_linux_result(vmid, data, timeout=600, on_progress=None):
             ok = False
             parts.append(f'package install failed ({type(e).__name__})')
 
+    if observed is not None and found_ip:
+        observed['ip'] = found_ip
     return '; '.join(parts), ok
 
 

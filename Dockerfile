@@ -7,13 +7,13 @@ WORKDIR /app
 
 # samba-common-bin provides /usr/bin/net, used for Offline Domain Join
 # provisioning (djoin.exe equivalent). Client tooling only; no daemons run.
-# Reinstall util-linux/mount/zlib so Debian security updates (Trivy image CVEs)
-# land even when the python:3.12-slim snapshot is a few days behind.
+# `apt-get upgrade` applies every pending Debian security update at build time,
+# so the image does not inherit CVEs (OpenSSL, zstd, util-linux, zlib, ...) from
+# a python:3.12-slim snapshot that lags behind the Debian security archive.
+# Replaces the former hand-maintained list of packages to reinstall.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends samba-common-bin \
-    && apt-get install -y --no-install-recommends \
-         util-linux mount libblkid1 libmount1 libuuid1 libfdisk1 libsmartcols1 bsdutils \
-         zlib1g \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies first for better layer caching.

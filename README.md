@@ -1,16 +1,16 @@
 # Proxmox GuestOS Utility
 
-[![Tests](https://github.com/RobertLukan/proxmox-guestos-customization/actions/workflows/tests.yml/badge.svg)](https://github.com/RobertLukan/proxmox-guestos-customization/actions/workflows/tests.yml)
-[![Security](https://github.com/RobertLukan/proxmox-guestos-customization/actions/workflows/security.yml/badge.svg)](https://github.com/RobertLukan/proxmox-guestos-customization/actions/workflows/security.yml)
-[![CodeQL](https://github.com/RobertLukan/proxmox-guestos-customization/actions/workflows/codeql.yml/badge.svg)](https://github.com/RobertLukan/proxmox-guestos-customization/actions/workflows/codeql.yml)
+[![Tests](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/tests.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/tests.yml)
+[![Security](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/security.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/security.yml)
+[![CodeQL](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/codeql.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/codeql.yml)
 
-**Current release: [2.8.6](VERSION)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
+**Current release: [2.8.7](VERSION)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
 
 > **Not an official Proxmox product.** Lab-validated matrix (versions + editions):
 > [docs/VALIDATED_MATRIX.md](docs/VALIDATED_MATRIX.md) (Windows Server / Win11 + Linux
 > cloud-init). Other SKUs and feature combos welcome as community reports.
 > Support is community / GitHub issues only —
-> [open an issue](https://github.com/RobertLukan/proxmox-guestos-customization/issues).
+> [open an issue](https://github.com/Stackvolve/proxmox-guestos-customization/issues).
 
 Windows path is **Sysprep-only** (template → clone → guest agent). In-place Sysprep of existing/production VMs is **disabled**. Linux uses Proxmox **cloud-init** + guest-agent verify.
 
@@ -100,26 +100,32 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 **Option A — pull pre-built image from GHCR** (no local build; needs a published release image):
 
 ```bash
-git clone https://github.com/RobertLukan/proxmox-guestos-customization/
+git clone https://github.com/Stackvolve/proxmox-guestos-customization/
 cd proxmox-guestos-customization
 cp .env.example .env
 # Required: SECRET_KEY, PROXMOX_HOST/USER/PASSWORD.
 # Compose HTTPS: GUESTOS_TLS_HOST, BEHIND_REVERSE_PROXY=True; set PRIMARY_BRIDGE to your PVE bridge.
 chmod +x deploy/caddy/gen-selfsigned.sh
 ./deploy/caddy/gen-selfsigned.sh "$GUESTOS_TLS_HOST"   # lab self-signed; use real certs in prod
-export GUESTOS_VERSION=2.8.6   # pin a release; or omit for :latest
+export GUESTOS_VERSION=2.8.7   # pin a release; or omit for :latest
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 curl -fsS "https://${GUESTOS_TLS_HOST}/api/version"
 # Lab self-signed cert: add -k (or --insecure), e.g. curl -fsSk "https://${GUESTOS_TLS_HOST}/api/version"
 ```
 
-Image: `ghcr.io/robertlukan/proxmox-guestos-customization` ([package](https://github.com/RobertLukan/proxmox-guestos-customization/pkgs/container/proxmox-guestos-customization)). Always use `--no-build` with the GHCR overlay.
+Image: `ghcr.io/stackvolve/proxmox-guestos-customization` ([package](https://github.com/orgs/Stackvolve/packages/container/package/proxmox-guestos-customization)). Always use `--no-build` with the GHCR overlay.
+
+> **Moved:** the project now lives under the Stackvolve organization. Releases up to
+> **2.8.6** were published as `ghcr.io/robertlukan/proxmox-guestos-customization` and
+> stay there; newer releases are only published to `ghcr.io/stackvolve/...`. Existing
+> GHCR installs: pull the updated `docker-compose.ghcr.yml` (or change the `image:`
+> lines) before upgrading past 2.8.6.
 
 **Option B — build from source** (dev, or when you want a local image for an unreleased commit):
 
 ```bash
-git clone https://github.com/RobertLukan/proxmox-guestos-customization/
+git clone https://github.com/Stackvolve/proxmox-guestos-customization/
 cd proxmox-guestos-customization
 cp .env.example .env
 # Required: SECRET_KEY, PROXMOX_HOST/USER/PASSWORD.
@@ -165,13 +171,13 @@ when pulling.
 ```bash
 # Connected machine (force amd64 even on Apple Silicon / ARM builders)
 PLATFORM=linux/amd64
-VER=2.8.6
-docker pull --platform "$PLATFORM" "ghcr.io/robertlukan/proxmox-guestos-customization:${VER}"
+VER=2.8.7
+docker pull --platform "$PLATFORM" "ghcr.io/stackvolve/proxmox-guestos-customization:${VER}"
 docker pull --platform "$PLATFORM" redis:7-alpine
 # optional if using Compose Caddy:
 docker pull --platform "$PLATFORM" caddy:2.8-alpine
 docker save \
-  "ghcr.io/robertlukan/proxmox-guestos-customization:${VER}" \
+  "ghcr.io/stackvolve/proxmox-guestos-customization:${VER}" \
   redis:7-alpine \
   caddy:2.8-alpine \
   | gzip > "guestos-${VER}-amd64-images.tar.gz"
