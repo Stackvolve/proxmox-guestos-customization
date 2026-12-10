@@ -113,9 +113,34 @@ class Log:
             self.secrets.add(str(value))
 
     def mask(self, text: str) -> str:
-        for s in sorted(self.secrets, key=len, reverse=True):
-            text = text.replace(s, '***')
-        return text
+        """Replace every known secret in text with ***.
+
+        Secrets are only used to find positions; the result is built from
+        slices of text and the literal '***', so no secret value is copied
+        into what gets printed or written.
+        """
+        spans = []
+        for s in self.secrets:
+            n = len(s)
+            i = text.find(s)
+            while i >= 0:
+                spans.append((i, i + n))
+                i = text.find(s, i + 1)
+        if not spans:
+            return text
+        spans.sort()
+        out, pos = [], 0
+        for start, end in spans:
+            if end <= pos:
+                continue
+            if start > pos:
+                out.append(text[pos:start])
+                out.append('***')
+            elif not out or out[-1] != '***':
+                out.append('***')
+            pos = end
+        out.append(text[pos:])
+        return ''.join(out)
 
     def _emit(self, level: str, msg: str, console: bool = True):
         stamp = _dt.datetime.now().strftime('%H:%M:%S')
