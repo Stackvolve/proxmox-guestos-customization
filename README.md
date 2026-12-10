@@ -259,7 +259,10 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `PROVISION_MAX_PER_DAY` | `20` | Daily task quota |
 | `WIN11_*` / `SERVER_*` | see `.env.example` | Cores / RAM / disk ceilings per template family |
 | `STORAGE_WARN_PCT` / `STORAGE_BLOCK_PCT` | `65` / `80` | Storage used% warn / block |
-| `SYSPREP_BOOT_SETTLE_SECONDS` / `SYSPREP_AGENT_STABLE_SECONDS` | `180` / `60` | Lab may lower; leave unset in production |
+| `SYSPREP_BOOT_SETTLE_SECONDS` / `SYSPREP_AGENT_STABLE_SECONDS` | `180` / `60` | `fixed` mode: first-boot sleep / agent hold. `probe` mode: grace for a servicing flag that never clears / upper bound for the agent hold |
+| `SYSPREP_READINESS` | `probe` | `probe`: wait until Windows reports uptime, no pending reboot and no TiWorker before Sysprep. `fixed`: previous sleep-based waits |
+| `SYSPREP_MIN_UPTIME_SECONDS` / `SYSPREP_POST_AGENT_STABLE_SECONDS` | `60` / `20` | `probe` mode: minimum uptime before Sysprep / agent hold after Sysprep |
+| `SYSPREP_RESTART_IF_PENDING` | `true` | `probe` mode: if Windows still reports a pending reboot after the readiness wait (template captured mid-servicing), restart the clone once before Sysprep. Fixing the template removes the extra restart. |
 
 Proxmox privilege checklist: [docs/INSTALL.md](docs/INSTALL.md#proxmox-privileges).
 

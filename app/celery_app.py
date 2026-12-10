@@ -54,6 +54,7 @@ from app.sysprep_verify import (
     _verify_sysprep_result,
     _verify_disks,
 )
+from app.guest_readiness import restart_windows_for_pending_reboot, wait_for_windows_ready
 from app.sysprep_power import (
     _guest_agent_responsive,
     _wait_for_vm_stopped,
@@ -125,6 +126,23 @@ def _sysprep_wait_timings(data=None):
     except (TypeError, ValueError):
         agent_stable = _AGENT_STABLE_DEFAULT
     return max(0, boot_settle), max(0, agent_stable)
+
+
+def _sysprep_readiness_mode(data=None):
+    """'probe' (default) or 'fixed'; gated fast_waits keeps the old fixed path."""
+    data = data or {}
+    allow_fast = bool(app.config.get('TESTING')) or bool(app.config.get('ALLOW_FAST_WAITS'))
+    if _as_bool(data.get('fast_waits')) and allow_fast:
+        return 'fixed'
+    mode = str(app.config.get('SYSPREP_READINESS') or 'probe').strip().lower()
+    return mode if mode in ('probe', 'fixed') else 'probe'
+
+
+def _sysprep_min_uptime(data=None):
+    try:
+        return max(0, int(app.config.get('SYSPREP_MIN_UPTIME_SECONDS', 60)))
+    except (TypeError, ValueError):
+        return 60
 
 
 _LINUX_BOOT_SETTLE_DEFAULT = 45
@@ -356,24 +374,57 @@ def sysprep_workflow_task(self, task_id, data):
                 update_task_progress(task_id, 50, "Powering on VM...")
                 power_on_vm(new_vmid)
                 boot_settle, agent_stable = _sysprep_wait_timings(data)
-                if boot_settle:
-                    update_task_progress(
-                        task_id,
-                        55,
-                        f"Waiting {boot_settle}s for initial OS reboots...",
+                post_agent_stable = agent_stable
+                if _sysprep_readiness_mode(data) == 'probe':
+                    update_task_progress(task_id, 55, "Waiting for Windows to finish booting...")
+                    ready_kwargs = dict(
+                        timeout=1200,
+                        agent_stable=min(agent_stable, 15),
+                        min_uptime=_sysprep_min_uptime(data),
+                        pending_grace=boot_settle,
                     )
-                    time.sleep(boot_settle)
+                    ready = wait_for_windows_ready(
+                        new_vmid,
+                        on_progress=lambda msg: update_task_progress(task_id, 60, msg),
+                        **ready_kwargs,
+                    )
+                    if (ready or {}).get('pending') and app.config.get(
+                            'SYSPREP_RESTART_IF_PENDING', True):
+                        # Once only: a reboot still pending after the grace wait is
+                        # baked into the template; let it complete before Sysprep.
+                        ready = restart_windows_for_pending_reboot(
+                            new_vmid,
+                            ready,
+                            on_progress=lambda msg: update_task_progress(task_id, 62, msg),
+                            **ready_kwargs,
+                        )
+                    post_agent_stable = min(
+                        agent_stable,
+                        int(app.config.get('SYSPREP_POST_AGENT_STABLE_SECONDS', 20)),
+                    )
+                else:
+                    if boot_settle:
+                        update_task_progress(
+                            task_id,
+                            55,
+                            f"Waiting {boot_settle}s for initial OS reboots...",
+                        )
+                        time.sleep(boot_settle)
 
-                if _task_cancelled(task_id):
-                    _abandon_cancelled_clone(task_id, vmid=new_vmid, hostname=hostname, data=data)
-                    return
-                update_task_progress(task_id, 60, "Waiting for QEMU Guest Agent to stabilize...")
-                wait_for_guest_agent(
-                    new_vmid,
-                    timeout=1200,
-                    stable_for=agent_stable,
-                    on_progress=lambda msg: update_task_progress(task_id, 60, msg),
-                )
+                    if _task_cancelled(task_id):
+                        _abandon_cancelled_clone(
+                            task_id, vmid=new_vmid, hostname=hostname, data=data
+                        )
+                        return
+                    update_task_progress(
+                        task_id, 60, "Waiting for QEMU Guest Agent to stabilize..."
+                    )
+                    wait_for_guest_agent(
+                        new_vmid,
+                        timeout=1200,
+                        stable_for=agent_stable,
+                        on_progress=lambda msg: update_task_progress(task_id, 60, msg),
+                    )
                 update_task_progress(task_id, 70, "QEMU Guest Agent is ready.")
 
                 if _task_cancelled(task_id):
@@ -445,7 +496,7 @@ def sysprep_workflow_task(self, task_id, data):
 
                 try:
                     power_ok = _complete_sysprep_power_cycle(
-                        task_id, new_vmid, progress_base=92, agent_stable_for=agent_stable
+                        task_id, new_vmid, progress_base=92, agent_stable_for=post_agent_stable
                     )
                 except SysprepGuestFailed as e:
                     _fail_sysprep_task(
