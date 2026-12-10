@@ -417,7 +417,12 @@ def test_register_setup_ps1_has_startup_and_first_boot_triggers():
     assert 'RepetitionInterval' in ps1
     assert '-Once' in ps1
     assert 'Hours 24' in ps1
-    assert 'first boot' in ps1.lower() or 'Once+2m' in ps1
+    assert 'first boot' in ps1.lower()
+    # Fast first-boot catch-up: +30 s, then every minute (was +2 min / 2 min).
+    assert '(Get-Date).AddSeconds(30)' in ps1
+    assert 'RepetitionInterval (New-TimeSpan -Minutes 1)' in ps1
+    assert 'AddMinutes(2)' not in ps1
+    assert 'MultipleInstances IgnoreNew' in ps1
     assert "Execute 'wscript.exe'" in ps1
     assert 'GuestOS-RunHidden.vbs' in ps1
     assert "Execute 'cmd.exe'" not in ps1
