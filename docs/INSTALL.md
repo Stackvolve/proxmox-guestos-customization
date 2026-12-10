@@ -215,7 +215,7 @@ the usual gap is **guest agent file-write / exec**.
 # Example path — any durable directory is fine
 sudo mkdir -p /opt/proxmox-guestos-customization
 sudo chown "$USER":"$USER" /opt/proxmox-guestos-customization
-git clone https://github.com/RobertLukan/proxmox-guestos-customization.git \
+git clone https://github.com/Stackvolve/proxmox-guestos-customization.git \
   /opt/proxmox-guestos-customization
 cd /opt/proxmox-guestos-customization
 ```
@@ -269,8 +269,8 @@ docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 # Podman: podman compose -f docker-compose.yml -f docker-compose.ghcr.yml …
 ```
 
-Image: `ghcr.io/robertlukan/proxmox-guestos-customization` —
-[package page](https://github.com/RobertLukan/proxmox-guestos-customization/pkgs/container/proxmox-guestos-customization).
+Image: `ghcr.io/stackvolve/proxmox-guestos-customization` —
+[package page](https://github.com/orgs/Stackvolve/packages/container/package/proxmox-guestos-customization).
 If pulls fail with 403/404 on a public repo, open the package → **Package settings** →
 set visibility to **Public** (needed once after the first publish).
 

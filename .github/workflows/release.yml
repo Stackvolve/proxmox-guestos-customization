@@ -54,7 +54,7 @@ jobs:
             Pre-built amd64 image (same image for `web`, `worker`, and `verify-worker`):
 
             ```text
-            ghcr.io/robertlukan/proxmox-guestos-customization:<version>
+            ghcr.io/stackvolve/proxmox-guestos-customization:<version>
             ```
 
             Example for this tag (strip or keep the leading `v` — both are published):

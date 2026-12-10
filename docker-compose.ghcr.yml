@@ -1,7 +1,7 @@
 # Pull pre-built GuestOS images from GHCR (no local Dockerfile build).
 #
 # Prerequisites: Compose v2, .env configured, TLS certs as usual.
-# Package (public): ghcr.io/robertlukan/proxmox-guestos-customization
+# Package (public): ghcr.io/stackvolve/proxmox-guestos-customization
 # Images are linux/amd64 only (Proxmox utility VM).
 #
 #   export GUESTOS_VERSION=2.6.6          # or v2.6.6 — both tags are published
@@ -17,16 +17,16 @@
 
 services:
   web:
-    image: ghcr.io/robertlukan/proxmox-guestos-customization:${GUESTOS_VERSION:-latest}
+    image: ghcr.io/stackvolve/proxmox-guestos-customization:${GUESTOS_VERSION:-latest}
     platform: linux/amd64
     pull_policy: always
 
   worker:
-    image: ghcr.io/robertlukan/proxmox-guestos-customization:${GUESTOS_VERSION:-latest}
+    image: ghcr.io/stackvolve/proxmox-guestos-customization:${GUESTOS_VERSION:-latest}
     platform: linux/amd64
     pull_policy: always
 
   verify-worker:
-    image: ghcr.io/robertlukan/proxmox-guestos-customization:${GUESTOS_VERSION:-latest}
+    image: ghcr.io/stackvolve/proxmox-guestos-customization:${GUESTOS_VERSION:-latest}
     platform: linux/amd64
     pull_policy: always
