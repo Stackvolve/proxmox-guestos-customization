@@ -173,7 +173,14 @@ payloads), then falls back to guest-exec PowerShell. Common failures:
    `-File` on that script. GuestOS now unregisters the task and retries the
    write; if it still fails, generalize the template without a leftover
    GuestOS-Setup task.
-4. Re-run Customize on a fresh clone after fixing the template agent.
+4. **Stuck at 80% "writing sysprep files", worker log `QEMU guest agent is not running`** — a
+   timed-out file-write left a file locked and GuestOS restarted qemu-ga to release it. The
+   restart runs as a one-off SYSTEM task (`GuestOS-RestartQGA`): it waits for the stop, kills
+   `qemu-ga.exe` if a hung agent will not stop, then starts the service again, logging to
+   `C:\Windows\Temp\GuestOS-RestartQGA.log` in the guest. If the agent still does not come
+   back, reboot the VM from Proxmox (the agent starts at boot), read that log, and re-run on a
+   fresh clone.
+5. Re-run Customize on a fresh clone after fixing the template agent.
 
 ## Verify failed but Sysprep ran
 
