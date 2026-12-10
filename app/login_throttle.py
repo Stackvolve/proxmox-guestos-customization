@@ -120,9 +120,12 @@ def record_failure(key: str) -> None:
             _local[key] = (failures, expires)
             count = failures
     if count == max_failures:
+        # Inline newline strip so CodeQL recognizes py/log-injection sanitization
+        # (it does not trace through sanitize_log_fragment).
+        safe_key = str(key).replace('\r', '').replace('\n', '')[:64]
         _log.warning(
             'Login throttled for client %s after %d failed attempts (%ds window).',
-            sanitize_log_fragment(key, max_len=64), count, window,
+            safe_key, count, window,
         )
 
 
