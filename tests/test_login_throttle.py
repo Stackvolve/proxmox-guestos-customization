@@ -158,3 +158,13 @@ def test_redis_backend_shares_counter_and_sets_window(client, limits, monkeypatc
     fake.delete(key)
     assert _post_login(client, 'changeme').status_code == 302
     assert key not in fake.data
+
+
+def test_client_key_strips_control_characters(app):
+    forged = '203.0.113.7\nINFO forged log line\r\x00'
+    with app.test_request_context('/login', environ_overrides={'REMOTE_ADDR': forged}):
+        key = login_throttle.client_key()
+    assert '\n' not in key and '\r' not in key and '\x00' not in key
+    assert key == '203.0.113.7 INFO forged log line'
+    with app.test_request_context('/login', environ_overrides={'REMOTE_ADDR': 'x' * 500}):
+        assert len(login_throttle.client_key()) <= 64

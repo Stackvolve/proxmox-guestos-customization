@@ -23,6 +23,7 @@ from threading import Lock
 from flask import request
 
 from app import app
+from app.util import sanitize_log_fragment
 
 _log = logging.getLogger(__name__)
 _KEY_PREFIX = 'guestos:login:fail:'
@@ -46,7 +47,10 @@ def enabled() -> bool:
 
 
 def client_key() -> str:
-    return (request.remote_addr or 'unknown').strip() or 'unknown'
+    # remote_addr comes from X-Forwarded-For behind ProxyFix, so it is
+    # client-controlled: collapse control characters and bound its length
+    # before it is used as a Redis key or written to the log.
+    return sanitize_log_fragment(request.remote_addr or 'unknown', max_len=64) or 'unknown'
 
 
 def _redis_client():
@@ -118,7 +122,7 @@ def record_failure(key: str) -> None:
     if count == max_failures:
         _log.warning(
             'Login throttled for client %s after %d failed attempts (%ds window).',
-            key, count, window,
+            sanitize_log_fragment(key, max_len=64), count, window,
         )
 
 
