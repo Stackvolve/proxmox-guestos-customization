@@ -22,14 +22,18 @@ $startup = New-ScheduledTaskTrigger -AtStartup
 # Delay so OOBE/network stack can settle before setup.ps1 runs.
 try { $startup.Delay = 'PT45S' } catch {}
 
-# First-boot catch-up: fire soon, then retry every 2 minutes. Duration must
-# survive an ODJ/NTP clock jump (template CMOS can be hours behind the DC).
-# A 2-hour window registered at the stale clock expires immediately after sync.
-$onceAt = (Get-Date).AddMinutes(2)
+# First-boot catch-up: fire 30 s after registration, then retry every minute.
+# Was +2 min / every 2 min, which left the clone idle for up to ~2:20 before
+# setup.ps1 started. setup.ps1 waits for OOBE/network itself, IgnoreNew stops
+# overlapping runs, and the task is unregistered when setup.ps1 finishes.
+# Duration must survive an ODJ/NTP clock jump (template CMOS can be hours
+# behind the DC): a short window registered at the stale clock expires
+# immediately after sync.
+$onceAt = (Get-Date).AddSeconds(30)
 $once = New-ScheduledTaskTrigger `
     -Once `
     -At $onceAt `
-    -RepetitionInterval (New-TimeSpan -Minutes 2) `
+    -RepetitionInterval (New-TimeSpan -Minutes 1) `
     -RepetitionDuration (New-TimeSpan -Hours 24)
 
 $principal = New-ScheduledTaskPrincipal `
@@ -55,4 +59,4 @@ Register-ScheduledTask `
     -Settings $settings `
     -Force | Out-Null
 
-Write-Output "GuestOS-RegisterSetup: registered task $taskName (SYSTEM AtStartup +45s; Once+2m repeat/24h for first boot)."
+Write-Output "GuestOS-RegisterSetup: registered task $taskName (SYSTEM AtStartup +45s; Once+30s repeat 1m/24h for first boot)."
