@@ -44,6 +44,10 @@ def _patch_verify_deps(monkeypatch, interfaces, cmd_fn=None, marker=('done', Non
     monkeypatch.setattr(sv, '_guest_setup_marker', lambda _vmid: marker)
     monkeypatch.setattr(sv, '_read_setup_join_method', lambda _vmid: None)
     monkeypatch.setattr(sv, '_read_join_diag', lambda _vmid: None)
+    monkeypatch.setattr(
+        sv, '_check_secure_channel',
+        lambda _vmid, **_k: (True, r'\\DC1.lab.test', None),
+    )
     if cmd_fn is not None:
         monkeypatch.setattr(sv, 'run_command_in_guest', cmd_fn)
     else:
@@ -224,7 +228,8 @@ def test_verify_domain_summary_includes_join_path(monkeypatch):
         join_meta={'host_dc_reachable': True, 'domain_join_method': 'odj'},
     )
     assert ok is True
-    assert 'domain[lab.test]: joined (lab.test, odj, host DC reachable, ou=(empty))' in summary
+    assert ('domain[lab.test]: joined (lab.test, odj, host DC reachable, ou=(empty), '
+            r'secure channel ok via \\DC1.lab.test)') in summary
 
 
 def test_verify_domain_unknown_fails_when_expected(monkeypatch):
@@ -376,3 +381,62 @@ def test_verify_reports_observed_dhcp_ip(monkeypatch):
     assert ok is True
     assert 'DHCP IP=10.0.0.9' in summary
     assert observed == {'ip': '10.0.0.9'}
+
+
+def _joined_cmd(_vmid, command, **_kw):
+    if 'hostname' in command:
+        return 'WIn11ADTest\n'
+    if 'ConvertTo-Json' in command:
+        return '{"Domain":"lab.test","PartOfDomain":true}\n'
+    raise AssertionError(command)
+
+
+_JOINED_IFACES = {'result': [{'ip-addresses': [
+    {'ip-address-type': 'ipv4', 'ip-address': '192.168.124.26'}]}]}
+
+
+def test_parse_secure_channel():
+    assert sv._parse_secure_channel(
+        'GUESTOS_SC ok=1 dc=\\\\DC1.lab.test err=\r\n') == (True, '\\\\DC1.lab.test', None)
+    ok, dc, err = sv._parse_secure_channel(
+        'GUESTOS_SC ok=0 dc= err=The trust relationship failed.')
+    assert (ok, dc, err) == (False, None, 'The trust relationship failed.')
+    assert sv._parse_secure_channel('garbage') == (None, None, None)
+    assert sv._parse_secure_channel(None) == (None, None, None)
+
+
+def test_secure_channel_probe_has_no_interpolated_input():
+    ps = sv._SECURE_CHANNEL_PS
+    assert 'Test-ComputerSecureChannel' in ps and 'nltest' in ps
+    assert '{' not in ps.replace('{ ', '').replace('{$', '')  # no f-string leftovers
+
+
+def test_check_secure_channel_retries_until_ok(monkeypatch):
+    outs = ['GUESTOS_SC ok=0 dc= err=no logon servers',
+            'GUESTOS_SC ok=1 dc=\\\\DC1.lab.test err=']
+    calls = []
+    monkeypatch.setattr(sv.time, 'sleep', lambda s: calls.append(s))
+    monkeypatch.setattr(sv, 'run_command_in_guest', lambda *a, **k: outs.pop(0))
+    assert sv._check_secure_channel(1, attempts=4, delay=15) == (True, '\\\\DC1.lab.test', None)
+    assert calls == [15]
+
+
+def test_verify_fails_when_secure_channel_broken(monkeypatch):
+    _patch_verify_deps(monkeypatch, _JOINED_IFACES, cmd_fn=_joined_cmd)
+    monkeypatch.setattr(
+        sv, '_check_secure_channel',
+        lambda _vmid, **_k: (False, None, 'The trust relationship failed.'),
+    )
+    summary, ok = ca._verify_sysprep_result(
+        124, 'WIn11ADTest', expected_domain='lab.test', timeout=30)
+    assert ok is False
+    assert 'secure channel to the DC is broken (The trust relationship failed.' in summary
+
+
+def test_verify_secure_channel_unknown_does_not_fail(monkeypatch):
+    _patch_verify_deps(monkeypatch, _JOINED_IFACES, cmd_fn=_joined_cmd)
+    monkeypatch.setattr(sv, '_check_secure_channel', lambda _vmid, **_k: (None, None, None))
+    summary, ok = ca._verify_sysprep_result(
+        124, 'WIn11ADTest', expected_domain='lab.test', timeout=30)
+    assert ok is True
+    assert 'secure channel unknown' in summary

@@ -104,6 +104,60 @@ def _read_domain_membership(vmid):
         return None, None
 
 
+# Secure channel = the machine account can still authenticate to a DC. Runs in
+# the guest (the worker often cannot reach AD), so it also covers the case where
+# only the guest VLAN can talk to the DC. No user input is interpolated: the
+# domain comes from Win32_ComputerSystem inside the guest.
+_SECURE_CHANNEL_PS = (
+    'powershell.exe -NoProfile -NonInteractive -Command "'
+    "$d = (Get-CimInstance Win32_ComputerSystem).Domain; "
+    "$ok = 0; $err = ''; "
+    "try { if (Test-ComputerSecureChannel -ErrorAction Stop) { $ok = 1 } } "
+    "catch { $err = $_.Exception.Message }; "
+    "$dc = ''; $q = (nltest ('/sc_query:' + $d) | Out-String); "
+    "if ($q -match 'Trusted DC Name\\s+(\\S+)') { $dc = $Matches[1] }; "
+    "Write-Output ('GUESTOS_SC ok=' + $ok + ' dc=' + $dc + ' err=' + "
+    "(($err -replace '[\\r\\n]+', ' ').Trim()))\""
+)
+
+
+def _parse_secure_channel(raw):
+    """Return (ok, dc, err) from the probe output; ok is None if unparseable."""
+    text = raw or ''
+    marker = text.find('GUESTOS_SC ok=')
+    if marker < 0:
+        return None, None, None
+    line = text[marker:].splitlines()[0]
+    ok_part, _, rest = line[len('GUESTOS_SC ok='):].partition(' dc=')
+    dc, _, err = rest.partition(' err=')
+    ok = {'1': True, '0': False}.get(ok_part.strip())
+    return ok, (dc.strip() or None), (err.strip() or None)
+
+
+def _check_secure_channel(vmid, attempts=4, delay=15, on_progress=None):
+    """Verify the guest's domain secure channel; retry while Netlogon warms up.
+
+    Returns ``(ok, dc, err)``: ok True/False, or None when the probe could not
+    run (agent error / unparseable output).
+    """
+    result = (None, None, None)
+    for attempt in range(1, attempts + 1):
+        if on_progress:
+            on_progress(f"Checking domain secure channel ({attempt}/{attempts})...")
+        try:
+            result = _parse_secure_channel(
+                run_command_in_guest(vmid, _SECURE_CHANNEL_PS, retries=2, retry_delay=10)
+            )
+        except Exception as e:  # noqa: BLE001
+            app.logger.info(f"VM {vmid} secure channel probe failed: {e}")
+            result = (None, None, None)
+        if result[0] is True:
+            return result
+        if attempt < attempts:
+            time.sleep(delay)
+    return result
+
+
 def _guestos_reg_value(vmid, name):
     """Read HKLM\\SOFTWARE\\GuestOS\\<name> via QGA. Returns None if missing."""
     try:
@@ -414,6 +468,11 @@ def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
         if i + 1 < net_polls:
             time.sleep(poll)
 
+    sc_ok = sc_dc = sc_err = None
+    if (expected_domain and not join_failed_soft and part_of_domain is not False
+            and _domains_match(domain_name, expected_domain)):
+        sc_ok, sc_dc, sc_err = _check_secure_channel(vmid, on_progress=_progress)
+
     # Refresh hostname after possible domain-join reboot.
     if expected_domain and not join_failed_soft:
         try:
@@ -479,6 +538,11 @@ def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
         fail_class = _join_fail_class(setup_detail)
         if fail_class:
             extras.append(f'class={fail_class}')
+        if sc_ok is True:
+            extras.append('secure channel ok' + (f' via {sc_dc}' if sc_dc else ''))
+        elif sc_ok is None and not join_failed_soft and domain_name \
+                and _domains_match(domain_name, expected_domain):
+            extras.append('secure channel unknown')
         suffix = (', ' + ', '.join(extras)) if extras else ''
         app.logger.info(
             'join-path: guest method=%s planned=%s host_dc=%s ou=%s class=%s',
@@ -494,6 +558,13 @@ def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
                 f"WARNING: domain join failed (guest setup marked {marked}); "
                 f"domain[{expected_domain}]: not joined "
                 f"(workgroup/domain={domain_name or 'WORKGROUP'}{suffix})"
+            )
+            domain_ok = False
+        elif sc_ok is False:
+            parts.append(
+                f"WARNING: domain[{expected_domain}]: joined but secure channel to the "
+                f"DC is broken ({sc_err or 'Test-ComputerSecureChannel returned False'}"
+                f"{suffix})"
             )
             domain_ok = False
         elif part_of_domain and _domains_match(domain_name, expected_domain):
