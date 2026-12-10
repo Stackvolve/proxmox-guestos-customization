@@ -632,6 +632,10 @@ def run_deploy(log: Log, app: App, pve: Pve, pve_ctx: dict, args, kind: str, tem
     phase = f'deploy-{kind}'
     log.section(f'4/4 Deploy {kind} from template {template}')
     stamp = time.strftime('%m%d%H%M')
+    # Passwords never go into `payload` (which is logged and saved); they are
+    # kept in `secret_fields` and merged only into the body sent to the app.
+    secret_fields: dict = {}
+    masked_names: list = []
     if kind == 'linux':
         hostname = args.hostname or f'smk-lnx-{stamp}'
         endpoint = '/start_linux_cloudinit_workflow'
@@ -639,7 +643,8 @@ def run_deploy(log: Log, app: App, pve: Pve, pve_ctx: dict, args, kind: str, tem
                    'ram': args.ram, 'bridge': args.bridge, 'network_mode': args.network_mode,
                    'ciuser': args.ciuser}
         if secrets.get('cipassword'):
-            payload['cipassword'] = secrets['cipassword']
+            secret_fields['cipassword'] = secrets['cipassword']
+            masked_names.append('cipassword')
         if args.network_mode == 'static':
             payload.update(ip_address=args.ip_address, netmask=int(args.netmask_cidr), gateway=args.gateway)
     else:
@@ -647,15 +652,17 @@ def run_deploy(log: Log, app: App, pve: Pve, pve_ctx: dict, args, kind: str, tem
         endpoint = '/start_sysprep_workflow'
         payload = {'template_vmid': template, 'hostname': hostname, 'cores': args.cores,
                    'ram': args.ram, 'bridge': args.bridge, 'network_mode': args.network_mode,
-                   'administrator_password': secrets['admin_password'],
                    'manage_disks': False}
+        secret_fields['administrator_password'] = secrets['admin_password']
+        masked_names.append('administrator_password')
         if args.network_mode == 'static':
             payload.update(ip_address=args.ip_address, netmask_cidr=str(args.netmask_cidr),
                            gateway=args.gateway)
         if args.domain_name:
             payload.update(join_domain=True, use_domain_profile_credentials=False,
-                           domain_name=args.domain_name, domain_username=args.domain_username,
-                           domain_password=secrets.get('domain_password', ''))
+                           domain_name=args.domain_name, domain_username=args.domain_username)
+            secret_fields['domain_password'] = secrets.get('domain_password', '')
+            masked_names.append('domain_password')
             if args.domain_ou:
                 payload['domain_ou'] = args.domain_ou
         else:
@@ -666,8 +673,11 @@ def run_deploy(log: Log, app: App, pve: Pve, pve_ctx: dict, args, kind: str, tem
         payload['dns_servers'] = args.dns_servers
     if args.remote_id:
         payload['remote_id'] = args.remote_id
-    log.info('request: POST ' + endpoint + ' ' + json.dumps(redact(payload), sort_keys=True))
-    log.save_json(f'{kind}-request.json', payload)
+    shown = dict(payload)
+    for name in masked_names:
+        shown[name] = '***'
+    log.info('request: POST ' + endpoint + ' ' + json.dumps(shown, sort_keys=True))
+    log.save_json(f'{kind}-request.json', shown)
 
     if pve_ctx.get('free_mb') is not None:
         need = args.ram + args.ram_reserve_mb
@@ -682,7 +692,7 @@ def run_deploy(log: Log, app: App, pve: Pve, pve_ctx: dict, args, kind: str, tem
 
     t_start = time.time()
     try:
-        started = app.call('POST', endpoint, body=payload, timeout=120)
+        started = app.call('POST', endpoint, body={**payload, **secret_fields}, timeout=120)
     except HttpError as e:
         log.fail(phase, f'Start rejected: HTTP {e.code} {e.body}')
         log.info('hint: ' + (PERMISSION_HINT if e.code == 403 else
