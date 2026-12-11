@@ -134,16 +134,26 @@ body.app-body {
 
 .review-dl {
   font-size: 0.9rem;
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) 1fr;
+  gap: 0.3rem 1rem;
+  margin-left: 0;
+  margin-right: 0;
 }
 
 .review-dl dt {
   color: var(--gos-muted);
   font-weight: 500;
   font-size: 0.8rem;
+  padding: 0;
+  width: auto;
 }
 
 .review-dl dd {
-  margin-bottom: 0.65rem;
+  margin-bottom: 0;
+  padding: 0;
+  width: auto;
+  overflow-wrap: anywhere;
 }
 
 #form-alert:empty {
@@ -172,3 +182,41 @@ body.app-body {
 .password-reveal-group .password-reveal-btn:focus-visible {
   box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.25);
 }
+
+/* Job progress: named stages + result checks */
+.job-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  font-size: 0.85rem;
+}
+
+.job-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--gos-muted);
+}
+
+.job-stage-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 50%;
+  border: 1px solid var(--gos-border);
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
+.job-stage-done { color: var(--gos-text); }
+.job-stage-done .job-stage-mark { background: #d1e7dd; border-color: #a3cfbb; color: #0a3622; }
+.job-stage-active { color: var(--gos-text); font-weight: 600; }
+.job-stage-active .job-stage-mark { background: var(--gos-accent); border-color: var(--gos-accent); color: #fff; }
+.job-stage-failed { color: #842029; font-weight: 600; }
+.job-stage-failed .job-stage-mark { background: #f8d7da; border-color: #f1aeb5; color: #842029; }
+
+.result-checks li { padding: 0.1rem 0; }
+.result-check-ok span:first-child { color: #198754; }
+.result-check-warn { color: #664d03; }

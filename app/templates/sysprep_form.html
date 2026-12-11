@@ -406,14 +406,20 @@
             <div class="text-danger small" id="disk_ceiling_warn" hidden></div>
             <div class="form-text" id="disk_ceiling_help">Total requested disks (OS grow + data + pagefile) are capped per OS family.</div>
         </div>
-        <p class="form-text mb-0">Leave unchecked to keep today’s Sysprep-only behavior (no disk changes).</p>
+        <p class="form-text mb-0">Leave unchecked to keep the template’s disks as they are.</p>
         </div>
     </div>
 
     <div class="wizard-panel" data-step="4" hidden>
         <h2 class="step-title">Review</h2>
         <dl class="review-dl row" id="review-summary"></dl>
-        <p class="form-text">Starting the workflow clones the template and runs Sysprep via the guest agent.</p>
+        <h3 class="h6 mt-3">What happens next</h3>
+        <ol id="review-steps" class="small ps-3 mb-2"
+            data-odj="{{ 'true' if workflow_flags.odj else 'false' }}"
+            data-appx-guard="{{ 'true' if workflow_flags.appx_guard else 'false' }}"
+            data-readiness="{{ workflow_flags.readiness }}"
+            data-restart-if-pending="{{ 'true' if workflow_flags.restart_if_pending else 'false' }}"></ol>
+        <p class="form-text mb-0" id="review-duration"></p>
     </div>
 
     {% with submit_label='Start Sysprep Workflow' %}
@@ -615,6 +621,9 @@
     function applyLimitsToForm(limits) {
         provisionLimits = limits || null;
         if (!limits) return;
+        // The family decides some review lines; refresh them if Review is open.
+        var reviewPanel = form.querySelector('.wizard-panel[data-step="4"]');
+        if (reviewPanel && !reviewPanel.hidden) fillReviewSteps();
         var bulkAllowed = limits.bulk_allowed !== false && limits.family === 'win11';
         var disksAllowed = limits.family === 'server';
         if (provisionModeGroup) {
@@ -871,9 +880,73 @@
     updateBulkDiskSum();
     refreshProvisionLimits();
 
+    // Plain-language list of what the job will do, from the form state and the
+    // server's workflow settings (ODJ, Store-app guard, readiness mode).
+    function fillReviewSteps() {
+        var list = document.getElementById('review-steps');
+        var durationEl = document.getElementById('review-duration');
+        if (!list) return;
+        var flags = list.dataset;
+        var family = provisionLimits && provisionLimits.family;
+        var isClient = family === 'win11';
+        var bulkSel = form.querySelector('#provision_mode');
+        var isBulk = bulkSel && bulkSel.value === 'bulk';
+        var joinBox = form.querySelector('#join_domain_checkbox');
+        var joining = !!(joinBox && joinBox.checked);
+        var disksBox = form.querySelector('#manage_disks_checkbox');
+        var disks = !!(disksBox && disksBox.checked);
+        var domainInput = form.querySelector('#domain_name');
+        var profileSel = form.querySelector('#domain_profile_join') || form.querySelector('#domain_profile');
+        var domainLabel = (domainInput && domainInput.value.trim()) ||
+            (profileSel && profileSel.value ? 'the domain from profile ' + profileSel.value : 'the domain');
+        var steps = [];
+        steps.push(isBulk
+            ? 'Clone the template once per desktop row (one job each).'
+            : 'Clone the template and boot the clone.');
+        if (flags.readiness === 'fixed') {
+            steps.push('Wait a fixed time for Windows to settle (SYSPREP_READINESS=fixed).');
+        } else {
+            steps.push('Wait until Windows reports no pending reboot and no servicing work' +
+                (flags.restartIfPending === 'true' ? '; restart the clone once if a reboot is still pending.' : '.'));
+        }
+        if (isClient && flags.appxGuard === 'true') {
+            steps.push('Pause Store auto-updates until setup finishes, so Store apps cannot break Sysprep.');
+        }
+        if (disks) {
+            steps.push('Attach and size the planned OS, data and pagefile disks.');
+        }
+        steps.push('Run Sysprep (generalize) and boot the clone into Windows setup.');
+        steps.push('After Windows finishes its first-run setup, GuestOS-Setup applies the network and removes ' +
+            'local accounts copied from the template (only the built-in Administrator stays enabled).');
+        if (joining) {
+            steps.push(flags.odj === 'true'
+                ? 'Join ' + domainLabel + ' during Sysprep with an offline join blob (falls back to Add-Computer after setup if the DC cannot be reached).'
+                : 'Join ' + domainLabel + ' after setup with Add-Computer, then reboot once.');
+        }
+        steps.push('Verify hostname and IP' + (joining ? ', domain membership and the secure channel to a DC' : '') +
+            ', then mark the job SUCCESS. The console stays at the sign-in screen (no AutoLogon).');
+        list.replaceChildren();
+        steps.forEach(function (text) {
+            var li = document.createElement('li');
+            li.textContent = text;
+            list.appendChild(li);
+        });
+        if (durationEl) {
+            // Only times measured in the lab (2026-12); other combinations show nothing.
+            var ref = '';
+            if (isClient && joining) {
+                ref = 'Lab reference: a Windows 11 domain join took 12–17 minutes per clone.';
+            } else if (family === 'server' && !joining && !disks) {
+                ref = 'Lab reference: a Windows Server workgroup clone took 6–8 minutes.';
+            }
+            durationEl.textContent = ref;
+        }
+    }
+
     wizardApi = GuestOSWizard.init(form, {
         onReview: function () {
             GuestOSForms.fillReview(form, document.getElementById('review-summary'));
+            fillReviewSteps();
         },
         onSubmit: async function (e) {
             e.preventDefault();

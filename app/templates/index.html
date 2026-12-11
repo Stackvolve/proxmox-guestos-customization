@@ -15,10 +15,13 @@
         <label for="template" class="form-label">Windows template</label>
         <select name="template_vmid" id="template" class="form-select">
             {% for template in templates %}
-            <option value="{{ template.vmid }}">{{ template.name }} ({{ template.vmid }})</option>
+            {% set fam = template.guestos_family %}
+            {% set src = template.guestos_family_source %}
+            <option value="{{ template.vmid }}"
+                    data-family="{{ fam or '' }}" data-family-source="{{ src or '' }}">{{ template.name }} ({{ template.vmid }}){% if fam == 'server' %} · Windows Server{% elif fam == 'win11' %} · Windows 11 / desktop{% endif %}</option>
             {% endfor %}
         </select>
-        <div class="form-text">Proxmox ostype win10/win11/…. Guest agent required on the clone.</div>
+        <div class="form-text" id="template_family_hint">Proxmox ostype win10/win11/…. Guest agent required on the clone.</div>
     </div>
     <div class="d-grid gap-2">
         <button type="submit" name="purpose" value="sysprep_now" formaction="{{ url_for('sysprep_form') }}" class="btn btn-primary">Clone + Sysprep (customize)</button>
@@ -55,4 +58,39 @@
 
 {# Keep a CSRF field for forms that post from this page context / tests. #}
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    var sel = document.getElementById('template');
+    var hint = document.getElementById('template_family_hint');
+    if (!sel || !hint) return;
+    var LABEL = { server: 'Windows Server', win11: 'Windows 11 / desktop' };
+    function update() {
+        var opt = sel.options[sel.selectedIndex];
+        if (!opt) return;
+        var fam = opt.dataset.family;
+        var src = opt.dataset.familySource;
+        hint.classList.remove('text-warning-emphasis');
+        if (!fam) {
+            hint.textContent = 'Proxmox ostype win10/win11/…. Guest agent required on the clone.';
+            return;
+        }
+        var label = LABEL[fam] || fam;
+        if (src === 'tag') {
+            hint.textContent = 'Family: ' + label + ' (from the template tag). Sets caps, bulk mode and the disks step.';
+        } else if (src === 'name' || src === 'ostype') {
+            hint.textContent = 'Family: ' + label + ' (guessed from the template ' +
+                (src === 'name' ? 'name' : 'ostype') + '). Add a tag such as ' +
+                (fam === 'server' ? 'windowsserver2022' : 'windows11') + ' to make it explicit.';
+        } else {
+            hint.classList.add('text-warning-emphasis');
+            hint.textContent = 'No family tag or name hint: treated as ' + label + '. Tag Server templates ' +
+                'windowsserver2019/2022/2025 (or Win11 ones windows11) so caps and the disks step are right.';
+        }
+    }
+    sel.addEventListener('change', update);
+    update();
+})();
+</script>
 {% endblock %}
