@@ -1,7 +1,8 @@
 # UnattendedJoin (specialize) — `0x52e` investigation
 
-Working notes for the DHCP-only `Microsoft-Windows-UnattendedJoin` experiment
-(`unattend_join`, see [AD_VALIDATION.md](AD_VALIDATION.md)). The goal is joining
+Historical working notes for the DHCP-only `Microsoft-Windows-UnattendedJoin`
+experiment (`unattend_join`; the experiment code has since been removed and the
+answer file has no UnattendedJoin credentials branch). The goal is joining
 AD during the `specialize` pass instead of late `Add-Computer` in `setup.ps1`.
 
 **Status (2026-08-16): closed — credential-based UnattendedJoin abandoned.**
@@ -132,7 +133,8 @@ Unattended Join: NetJoinDomain attempt failed: 0x52e, will retry in 10 seconds..
 ```
 
 So the ordering was genuinely wrong and is now fixed, but it was not the cause.
-Keep the corrected order — it removes a real defect — and look elsewhere.
+The corrected order was kept until the experiment was removed; the cause lay
+elsewhere.
 
 ### `TimeoutPeriodInMinutes` does not work
 
@@ -149,8 +151,8 @@ requested hostname. That is expected mid-run, not a separate bug.
 
 ## Documented knobs we were not using
 
-- `TimeoutPeriodInMinutes` — caps the retry loop. Currently `[NULL]`, which is
-  why a failure costs ~15 minutes.
+- `TimeoutPeriodInMinutes` — documented to cap the retry loop, but ignored in
+  practice (see above); a failure still costs ~15 minutes.
 - `DebugJoin` + `DebugJoinOnlyOnThisError` — extra diagnostics on a chosen error
   code (e.g. `0x52e`).
 - `UnsecureJoin` / `MachinePassword` — pre-created account join, not used here.

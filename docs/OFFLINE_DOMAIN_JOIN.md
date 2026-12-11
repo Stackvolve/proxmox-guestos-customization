@@ -1,6 +1,6 @@
 # Offline Domain Join (ODJ)
 
-Design and implementation plan for joining AD during Sysprep `specialize` using a
+Design, implementation and lab notes for joining AD during Sysprep `specialize` using a
 pre-provisioned computer account blob instead of domain credentials in the
 answer file.
 
@@ -11,6 +11,11 @@ when the GuestOS worker cannot reach a DC is confirmed (`odj-fallback`,
 `W11FB193536`, late `Add-Computer`). See
 [SMOKE_BACKLOG.md](SMOKE_BACKLOG.md). Late `Add-Computer` in `setup.ps1` remains
 the fallback and is unchanged.
+
+**Deferred (2026-12-11):** not re-validated since GuestOS 2.8.0 (old lab
+network); late `Add-Computer` is the default and is validated on the current
+build. Open ODJ checks are listed under *Deferred: Offline Domain Join* in
+[SMOKE_BACKLOG.md](SMOKE_BACKLOG.md).
 
 Worker and guest logs use a stable `join-path:` prefix:
 
@@ -132,10 +137,11 @@ from the same list `check_domain_join_preflight` probes.
    (disabled, no `net`, non-zero exit, zero exit without a blob, timeout,
    `OSError`). [../tests/test_sysprep.py](../tests/test_sysprep.py) covers the
    rendered answer file with and without a blob.
-8. **Partial** — Lab Win11 DHCP + AD confirmed 2026-08-16 (`W11ODJ111506` /
+8. **Done (2.8.0)** — Lab Win11 DHCP + AD confirmed 2026-08-16 (`W11ODJ111506` /
    VMID 121): no specialize stall (~9s vs ~15 min), `PartOfDomain` true before
-   OOBE, `Add-Computer` skipped, hostname survived. Win11 **static** + AD and
-   the fallback path are still open. The Samba provisioner also needs the DC's
+   OOBE, `Add-Computer` skipped, hostname survived. Win11 **static** + AD
+   (`odj-static-win11`) and the fallback path (`odj-fallback`) were confirmed the
+   same day. The Samba provisioner also needs the DC's
    own FQDN to resolve on the GuestOS host; `_dc_fqdn` / `_ensure_resolvable`
    add a hosts entry when the container's resolver does not know the AD domain.
 
@@ -157,9 +163,9 @@ before this change: no `UnattendedJoin` component and a late `Add-Computer`.
 - The `<ComputerName>` in Shell-Setup must match the machine name inside the
   blob. Both come from `data['hostname']`, but a mismatch is a known way to break
   ODJ and is worth asserting in the first lab run.
-- Samba-generated blobs consumed by Windows 11 24H2 are documented as supported
-  in both directions but are unproven here. This is the main thing the first
-  smoke tests.
+- Samba-generated blobs worked on Win11 and Server 2019/2022 in the 2026-08-16
+  lab (GuestOS 2.8.0). Win11 25H2, Server 2025 and builds after 2.8.0 are
+  unproven.
 - The join account now needs create-computer rights in the target OU from the
   control plane rather than from the guest. Same right, different source address.
 - `TimeoutPeriodInMinutes` is parsed but ignored by DJOIN (see the investigation

@@ -1,4 +1,4 @@
-# PDM / machine API integration (sysprep-only)
+# PDM / machine API integration
 
 **Install / production deploy:** see [`INSTALL.md`](INSTALL.md) (GuestOS Compose +
 optional PDM fork packages, privileges, firewall). This page is the API and
@@ -7,14 +7,14 @@ lab-integration reference.
 **Upgrading GuestOS:** stay on the current **2.x** release line (`VERSION` /
 GitHub Releases / GHCR tags). There is no supported 1.x upgrade path.
 
-GuestOS is one app. **Sysprep customize** (template → clone → guest agent) is the
-only supported customization path for PDM and standalone use.
+GuestOS is one app. It customizes **Windows** (Sysprep) and **Linux**
+(cloud-init) clones; PDM **Customize** launches the Windows Sysprep path only.
 
 Current app version is in [`VERSION`](../VERSION) and `GET /api/version`.
 
 ## Prerequisites
 
-1. GuestOS Compose (web + worker + Redis + **Caddy TLS**) reachable from operator browsers / PDM.
+1. GuestOS Compose (web + worker + verify-worker + Redis + **Caddy TLS**) reachable from operator browsers / PDM.
 2. Worker can reach the target Proxmox API(s).
 3. Set in `.env` (see `.env.example`):
 
@@ -31,7 +31,7 @@ GUESTOS_LAUNCH_SECRET=must-match-pdm-guestos-cfg
 
 ```bash
 ./deploy/caddy/gen-selfsigned.sh "$GUESTOS_TLS_HOST"
-export GUESTOS_VERSION=2.6.6   # pin a release (2.6.3+ required for Eval/GVLK fix)
+export GUESTOS_VERSION=2.8.8   # pin a release; or omit for :latest
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 # Dev / unreleased tree instead:
@@ -123,7 +123,7 @@ export GUESTOS_API_TOKEN=your-token
 
 curl -fk "$GUESTOS_URL/api/health"
 curl -fk "$GUESTOS_URL/api/version"
-python3 scripts/pdm_api_smoke.py --base-url "$GUESTOS_URL" --token "$GUESTOS_API_TOKEN"
+python3 scripts/pdm_api_smoke.py --base-url "$GUESTOS_URL" --token "$GUESTOS_API_TOKEN" --insecure   # drop --insecure with a trusted cert
 ```
 
 (Use `-k` / configure trust for a lab self-signed cert.)

@@ -4,7 +4,7 @@
 # Package (public): ghcr.io/stackvolve/proxmox-guestos-customization
 # Images are linux/amd64 only (Proxmox utility VM).
 #
-#   export GUESTOS_VERSION=2.6.6          # or v2.6.6 — both tags are published
+#   export GUESTOS_VERSION=2.8.8          # or v2.8.8 — both tags are published
 #   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 #   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 #

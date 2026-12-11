@@ -5,8 +5,9 @@ checklist before the first Customize / Clone + Sysprep job.
 
 Validated in lab: see **[VALIDATED_MATRIX.md](VALIDATED_MATRIX.md)** (versions +
 editions). Short form: Server **2019 Standard Evaluation**, Server **2022
-Standard** (VL), **Windows 11**. Other years/editions (2025, Datacenter, 2016,
-VL 2019, …) share the same code path — community test reports wanted.
+Standard** (VL), Server **2025 Datacenter Evaluation** (static IP only),
+**Windows 11** (incl. 25H2). Other years/editions (2016, Datacenter, VL 2019 /
+2025, …) share the same code path — community test reports wanted.
 
 ## Required
 
@@ -18,11 +19,21 @@ VL 2019, …) share the same code path — community test reports wanted.
    templates by this `ostype`. Proxmox does **not** encode Server year in `ostype`.
 5. Set a known local **Administrator** password (GuestOS Sysprep will set a new
    password from the wizard / API payload).
-6. Prefer a **clean** image: few extra local users, no half-finished domain join,
-   guest agent healthy after reboot.
-7. **Do not** leave the golden image already generalized in a broken state.
+6. Prefer a **clean** image: no half-finished domain join, guest agent healthy
+   after reboot. Every non-built-in local account on the template (for example
+   the user you installed Windows with) is **removed** from clones; only the
+   built-in Administrator stays enabled.
+7. **Finish Windows Update** before converting: reboot until no reboot is
+   pending. A template captured with a pending reboot still works, but every
+   clone waits for servicing and restarts once before Sysprep (several minutes
+   per clone).
+8. **Win10/11:** do not update Store apps for the template user. An app
+   updated for one user only makes Sysprep fail with 0x80073cf2; GuestOS blocks
+   Store updates during customize and, if Sysprep still names such apps,
+   removes them and retries once (`SYSPREP_APPX_GUARD`).
+9. **Do not** leave the golden image already generalized in a broken state.
    GuestOS runs `sysprep /generalize /oobe` on the **clone**, not on the template.
-8. **Convert to template** in Proxmox (right-click → Convert to template).
+10. **Convert to template** in Proxmox (right-click → Convert to template).
 
 ## Network readiness
 
@@ -83,9 +94,15 @@ Those firmware volumes are **not** treated as OS/data/pagefile disks and are
 left alone. Configure disks allocates new `scsi`/`virtio`/… bus slots for
 pagefile/data when needed, or reuses existing non-boot disks via the planner
 `source_key` / serial / size match.
+
 ## What GuestOS does on the clone
 
-1. Clone the template and power on; wait for a stable guest agent.
+1. Clone the template and power on; wait for a stable guest agent, then wait
+   until Windows reports enough uptime, no pending reboot and no servicing work
+   (`SYSPREP_READINESS=probe`). If a reboot is still pending after that wait,
+   the clone is restarted once. If the guest agent stops answering while files
+   are written, GuestOS restarts it from inside the guest (one-off SYSTEM task
+   `GuestOS-RestartQGA`).
 2. For Windows Server **volume-license** templates, detect edition and inject a
    Microsoft GVLK into unattend specialize `ProductKey` when the request omits
    `product_key`, so OOBE does not stop on Enter product key. (Unattend cannot
@@ -102,12 +119,17 @@ pagefile/data when needed, or reuses existing non-boot disks via the planner
    Unattend creates a short-lived `GuestOSOobe` local admin so Win10/11 client OOBE
    does not stop on “Who's going to use this device?” (`HideLocalAccountScreen` is
    Server-only); `setup.ps1` removes that account after enabling built-in Administrator.
-   The scheduled task also uses a short Once+repeat trigger because AtStartup is
-   missed when the task is registered during specialize on the same boot.
+   The scheduled task also has a first-boot trigger (30 s after registration,
+   repeating every minute for 24 h) because AtStartup is missed when the task
+   is registered during specialize on the same boot.
    Large staging writes use chunked guest-agent transfers.
-4. Run Sysprep generalize/OOBE; after OOBE the AtStartup task runs `setup.ps1`
-   (network / cleanup / optional domain join / disk letters) and leaves the login screen.
-5. Verify durable setup markers and expected hostname/IP before marking SUCCESS.
+4. On Win10/11, block Store auto-updates (restored by `setup.ps1`), then run
+   Sysprep generalize/OOBE. After OOBE the task runs `setup.ps1`: it waits for
+   Windows to finish OOBE and for the OOBE session to end, then does network /
+   template account cleanup / optional domain join / disk letters and leaves
+   the login screen.
+5. Verify durable setup markers, expected hostname/IP and, for a domain join,
+   the guest's secure channel to a DC before marking SUCCESS.
 
 If a job fails mid-flight, the clone may remain on the cluster — see
 [FAILURE_RUNBOOK.md](FAILURE_RUNBOOK.md).
@@ -116,5 +138,6 @@ If a job fails mid-flight, the clone may remain on the cluster — see
 
 Use a **disposable** template clone (or accept that failed smoke jobs leave
 orphaned VMs to delete). Do not point first tests at production golden images
-you cannot recreate. Lab-validated: Server 2019 Eval, Server 2022 VL, Win11.
-For Server 2025, run at least one single Customize before production.
+you cannot recreate. Lab-validated: Server 2019 Eval, Server 2022 VL, Win11;
+Server 2025 Datacenter Eval with static IP only. For Server 2025, run at least
+one single Customize (with your join and disk settings) before production.
