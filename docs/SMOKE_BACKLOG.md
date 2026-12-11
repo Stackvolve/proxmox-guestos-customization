@@ -29,6 +29,24 @@ for the Windows and domain-join passwords (or takes `SMOKE_ADMIN_PASSWORD` /
 | `template-121-pending-updates` | Template `121` carries a pending reboot / unfinished servicing into every clone | Causes the ~3 min `pending reboot` wait at 60%, an extra OOBE reboot, and earlier an OOBE "Checking for updates" hang. | Boot the template (or a full clone converted back), install updates and reboot until `RebootPending` is absent and TiWorker is idle, shut down, convert back to template, then re-run the Win11 domain-join smoke and compare timing. |
 | `odj-win11-real-ou-vlan5` | Win11 **Offline Domain Join** into a **real OU** on the new lab network (VLAN 5, DC `192.168.124.191`) | ODJ is the preferred join path (no credentials in the guest, no extra reboot) and production needs a real `OU=…` target, not `CN=Computers`. Earlier ODJ confirmations were on the old `192.168.123.x` network and mostly used the default container. | Prereqs: `DOMAIN_JOIN_ODJ=1` (+ `DOMAIN_JOIN_ODJ_TIMEOUT_SECONDS=60`) in `.env`, then `docker compose up -d`; the OU exists; a dedicated join account (not Domain Admin, e.g. `sccmjoin@lab.test`) with create-computer rights on that OU; the worker resolves the DC FQDN. Run `--windows 121 --vlan 5 --dns-servers 192.168.124.191 --domain-name lab.test --domain-username sccmjoin@lab.test --domain-ou "OU=…,DC=lab,DC=test"`. Expect `join-path: provision=odj`, SUCCESS line `domain[lab.test]: joined (lab.test, odj, …)`, no `pending reboot (domain-join)` wait, computer object created in that OU, and no `win11-logonui-bad-password` message. Repeat once with static IP. |
 
+## Deferred: Offline Domain Join (ODJ)
+
+Parked on 2026-12-11: late `Add-Computer` after OOBE works on the current build
+(Win11 25H2 and Server 2022, secure channel verified), so ODJ is not blocking.
+All ODJ confirmations so far are from 2026-08-16 (GuestOS 2.8.0, old
+`192.168.123.x` network, mostly the default `CN=Computers` container), see
+`odj-*` under Done. Run `odj-win11-real-ou-vlan5` (Open) first; it covers the
+real OU, the non-admin join account and `DOMAIN_JOIN_ODJ=1` in one run.
+
+| ID | Item | Why | How to verify |
+|----|------|-----|---------------|
+| `odj-current-build` | ODJ on the **current** build (2.8.8 readiness/OOBE waits, account cleanup, Store-app guard, scheduled-task qemu-ga restart) | Nothing after 2.8.0 has run on the ODJ path. With ODJ the clone is joined during specialize, so `setup.ps1` takes the `already-joined` branch, a different path from late join. | Win11 (template `121`) and Server 2022 (`130`), DHCP, with `DOMAIN_JOIN_ODJ=1`: expect `join-path: provision=odj`, `already-joined` → `setup.done`, no `pending reboot (domain-join)` wait, secure channel ok, template users removed, Store policy restored, first console sign-in sticks. |
+| `odj-25h2-s2025` | ODJ on Win11 **25H2** (build 26200) and **Server 2025** | The 25H2 runs (2026-08-17/18) all had ODJ off; Server 2025 has no ODJ run. | Same checks as `odj-current-build` on a 25H2 template and a Server 2025 template (4 cores / 8 GiB). |
+| `odj-new-network-dns` | ODJ provisioning from the GuestOS host on VLAN 5 (DC `192.168.124.191`) | The worker reaches the DC on 389 but does not resolve `lab.test` by DNS (`domain preflight: could not resolve lab.test`). `app/domain_odj.py` adds a hosts entry for the DC FQDN; unproven on this network. | Worker log: `ODJ: provisioned hostname=…`, not `timeout` / `reason=…` fallbacks. If it falls back, record the Samba error and whether the hosts entry was added. |
+| `odj-hostname-reuse` | Re-run with a hostname whose computer account already exists | `net offlinejoin provision` is called without account reuse, so a second run with the same name likely fails provisioning and silently falls back to `Add-Computer`. | Clone twice with the same `--hostname` (delete the first VM in between, keep the AD object). Record what happens; decide whether to pre-check / reuse the account or report a clear message. |
+| `odj-stale-account-cleanup` | Computer account left in AD when the workflow fails after provisioning | ODJ creates the account before Sysprep; nothing removes it if Sysprep or verify fails later (late join never creates one in that case). | Force a failure after 80% (e.g. cancel during Sysprep) and check AD. Decide: delete the object on failure, or list it in the task result for the operator. |
+| `odj-bulk` | Bulk Win11 with ODJ (e.g. 5 clones) | Parallel Samba provisioning against one DC has never run. | Bulk run with ODJ on: every clone `provision=odj`, unique computer objects in the target OU, no provisioning timeouts. Note worker concurrency. |
+
 ## Done (recent rounds)
 
 | ID | Item | Confirmed |
@@ -58,7 +76,7 @@ for the Windows and domain-join passwords (or takes `SMOKE_ADMIN_PASSWORD` /
 
 1. Fix template `121` (**`template-121-pending-updates`**), then the clean-template Win11 run (**`readiness-win11-clean-template`**); that run also shows the first-boot trigger gain on Win11.
 2. Sealed template `122` (**`sealed-template`**) and, if a suitable template exists, **`pre-sysprep-restart-live`**.
-3. Win11 + ODJ into a real OU on VLAN 5 (**`odj-win11-real-ou-vlan5`**); confirm the console stays clean on the ODJ path too.
+3. ODJ is parked (see *Deferred: Offline Domain Join*); when it comes back, start with **`odj-win11-real-ou-vlan5`**, then **`odj-current-build`**.
 4. Optionally set Proxmox `localtime=1` on Windows templates and re-check (**`ntp-pve-localtime`**).
 5. Optionally re-check Recycle Bin on D:/E: after disk smoke.
 6. Update this file: move open → done with host/VMID/date.
