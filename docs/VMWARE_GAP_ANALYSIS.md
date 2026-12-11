@@ -40,7 +40,7 @@ This document is **analysis only**. It does not change runtime behavior.
 
 | Topic | Why |
 |-------|-----|
-| Horizon Instant Clone / ClonePrep / AppVolumes | Different product surface; short note in [Appendix B](#appendix-b-horizon-instant-clone--cloneprep). Credential *preflight spirit* is noted in [AD_VALIDATION.md](AD_VALIDATION.md). |
+| Horizon Instant Clone / ClonePrep / AppVolumes | Different product surface; short note in [Appendix B](#appendix-b--horizon-instant-clone--cloneprep). Credential *preflight spirit* is noted in [AD_VALIDATION.md](AD_VALIDATION.md). |
 | vRealize / Aria Automation, Terraform providers | Orchestration layers above Spec / GuestOS |
 | ESXi-only without vCenter Spec Manager | Partial feature set |
 | Implementing remediations listed in §6 | Backlog recommendations only |
@@ -90,7 +90,7 @@ flowchart LR
 | AutoLogon as Administrator | Optional (`auto_logon` / count) | **Removed** — SYSTEM task runner | **Ahead** (security); **Different** (ops) |
 | FirstLogonCommands / GuiRunOnce | Supported in Spec / API | Not used; `GuestOS-Setup` replaces that role | **Different** |
 | Workgroup | Yes | Yes | **Parity** |
-| Domain join + OU | Yes (domain + credentials + OU path) | Yes (ODJ blob at specialize, else `Add-Computer`; **required** real `OU=…` `domain_ou`) | **Parity** (outcome); join **mechanism** **Ahead** (no credentials in the answer file) — [Appendix A](#appendix-a-unattendedjoin-vs-late-add-computer) |
+| Domain join + OU | Yes (domain + credentials + OU path) | Yes (default: late `Add-Computer` by the SYSTEM task after OOBE; optional ODJ blob at specialize with `DOMAIN_JOIN_ODJ`; **required** real `OU=…` `domain_ou`) | **Parity** (outcome); with ODJ the join **mechanism** is **Ahead** (no credentials in the answer file) — [Appendix A](#appendix-a--unattendedjoin-vs-late-add-computer) |
 | DHCP / static IPv4 + DNS | Yes | Yes | **Parity** |
 | Multi-NIC | Yes | Yes (≤8; MAC then order) | **Parity** (code); lab matrix incomplete for Windows multi-NIC |
 | IPv6 | Spec-dependent | Supported in validators / setup | **Parity** (code); limited Windows lab |
@@ -158,6 +158,9 @@ The in-clone probe answers “can this guest path bind?” If that passes and
 
 - **No interactive AutoLogon** — avoids Winlogon `DefaultPassword`; post-OOBE work runs as SYSTEM via `GuestOS-Setup` (AtStartup + first-boot Once/repeat catch-up). `SetupComplete.cmd` is a safety net only — [FAILURE_RUNBOOK.md](FAILURE_RUNBOOK.md).
 - **Layered AD validation with guest-path authority** — UI test and host TCP/LDAP do not block when the appliance cannot reach AD; in-clone QGA bind before Sysprep does.
+- **Readiness instead of fixed sleeps** — Sysprep waits until Windows reports no pending reboot and no servicing work, restarts the clone once if needed, and `setup.ps1` waits for Windows OOBE to finish before it touches accounts or joins the domain.
+- **Self-recovery for known Sysprep and agent failures** — Win10/11 Store apps updated for one user (0x80073cf2) are blocked beforehand and, if Sysprep still names them, removed before one retry; a hung QEMU guest agent is restarted from a SYSTEM task inside the guest.
+- **Join verified from the guest** — the job checks the guest's secure channel to a DC and names the DC in the summary.
 - **Secrets off the Celery broker** — one-shot task secret stash with TTL.
 - **Named Specs without passwords** — presets for non-secret fields only.
 - **Server disk / pagefile planner** — beyond classic Guest Customization Spec scope.
@@ -177,7 +180,7 @@ Not implemented by this document.
 | P1 | Split join secrets from durable `SetupPs1B64`, or scrub join blob earlier after successful `Add-Computer` | Shorten HKLM secret lifetime |
 | P1 | ~~Optional Microsoft-Windows-UnattendedJoin~~ — done as Offline Domain Join (`DOMAIN_JOIN_ODJ`) | Spec-parity join *timing* without credentials in the guest |
 | P2 | Encrypt-at-rest for `DOMAIN_PROFILES_JSON` (or external secret store) | Reduce GuestOS-host plaintext AD creds |
-| P3 | Lab: Win11 + 2022 static+AD rows; Windows multi-NIC smoke | Close matrix gaps |
+| P3 | Lab: Server 2022 static+AD row; real-OU late join with a least-privilege account on the current build; Windows multi-NIC smoke | Close matrix gaps |
 
 A configurable “SUCCESS with WARNING when only join fails” flag is **not** recommended as default: current verify already **fails the job** when join was requested and `PartOfDomain` is false. That matches typical VMware customization failure. The remaining difference is that the guest is left at a login screen (workgroup) instead of stuck mid-OOBE.
 
@@ -187,7 +190,7 @@ A configurable “SUCCESS with WARNING when only join fails” flag is **not** r
 
 GuestOS reaches **functional parity** with a classic vSphere Windows Customization Spec for the common path: hostname, Sysprep SID, network, domain/workgroup, Linux cloud-init-style customize. It is **ahead** on avoiding AutoLogon, on layered AD checks that treat the **guest VLAN** as authoritative, and on Server disk/pagefile automation.
 
-The main **security gaps** vs a well-operated vCenter Spec are: plaintext unattend password encoding, plaintext AD profiles on the GuestOS host, and — on the `Add-Computer` fallback path — a longer on-guest lifetime for domain-join material inside `SetupPs1B64`. The join *mechanism* is no longer a gap: GuestOS joins during specialize using an Offline Domain Join blob, which is stronger than the credential-based UnattendedJoin a Spec drives, and falls back to late `Add-Computer` when the host cannot provision the account. Join failure fails the **job**; it does not leave customization marked SUCCESS.
+The main **security gaps** vs a well-operated vCenter Spec are: plaintext unattend password encoding, plaintext AD profiles on the GuestOS host, and — on the `Add-Computer` fallback path — a longer on-guest lifetime for domain-join material inside `SetupPs1B64`. The join *mechanism* need not be a gap: with `DOMAIN_JOIN_ODJ` enabled (off by default; lab-validated on 2.8.0) GuestOS joins during specialize using an Offline Domain Join blob, which is stronger than the credential-based UnattendedJoin a Spec drives, and falls back to late `Add-Computer` when the host cannot provision the account. The default path is late `Add-Computer` by the SYSTEM task after OOBE. Join failure fails the **job**; it does not leave customization marked SUCCESS.
 
 ---
 

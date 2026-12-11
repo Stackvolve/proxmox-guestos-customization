@@ -8,7 +8,9 @@ needs community reports**.
 **GuestOS release when this matrix was last updated:** see [VERSION](../VERSION)
 (matrix date below). Prefer current `main` / latest GHCR tag when testing.
 
-**Matrix date:** 2026-08-16 (GuestOS **2.8.0** lab; Win11 static+AD via ODJ)
+**Matrix date:** 2026-12-10 (current build: Win11 25H2 DHCP+AD, Server 2022
+workgroup, Ubuntu; see [Current build](#current-build-2026-12)). Rows not
+re-run since are from the 2026-08 rounds on GuestOS **2.7.1–2.8.2**.
 
 ## What “lab OK” means
 
@@ -32,7 +34,26 @@ licensing advice, or production certification.
 | Windows Server **2025** | **Datacenter Evaluation** | `windowsserver2025` | — | OK | — | — | Eval path; static IP smoke 2026-08 |
 | Windows **11** | Desktop / VDI template | `windows11` | OK | OK | OK | — | Disks N/A (Win11); DHCP+AD reconfirmed 2.7.1; static `192.168.123.211` + AD 2026-08-16 (`W11ST191727`, ODJ). **25H2** (`26200.8894`) DHCP+AD empty OU 2026-08-17 (`W25E190624`) and 2026-08-18 (`W25SJ193708`, `sccmjoin`) joined `CN=Computers` via downlevel (not a production path). Explicit Target OU `CN=Computers` 2026-08-18 (`W25CN201831`) **failed** NetJoin `0x2` / “is not an OU”. From 2.8.3 admit requires a real `OU=…`. |
 
-Lab smoke helpers: `scripts/lab_full_feature_smoke.py` (see [AD_VALIDATION.md](AD_VALIDATION.md)).
+Lab smoke helpers: `scripts/smoke/guestos_smoke.py` (one clone end to end, see
+[SMOKE_BACKLOG.md](SMOKE_BACKLOG.md)) and `scripts/lab_full_feature_smoke.py`
+(see [AD_VALIDATION.md](AD_VALIDATION.md)).
+
+### Current build (2026-12)
+
+Runs on 2026-12-09 and 2026-12-10 while building 2.8.8 and 2.8.9 (readiness
+probe, OOBE-aware `setup.ps1`, first-boot trigger, Store-app guard, in-guest
+QEMU agent restart). New lab network: VLAN 5, DC/DNS
+`192.168.124.191`, domain `lab.test`.
+
+| Template | Run | Result |
+|----------|-----|--------|
+| `121` Win11 **25H2** (build 26200), tag `windows11` | DHCP + AD via late `Add-Computer`, blank Target OU, Domain Admin join account, 2–6 cores / 4–8 GiB | OK, 9 of 11 runs; the 2 failures (a verify failure while fixing the OOBE race, and the lost guest agent on VMID 136) led to fixes in 2.8.8 and 2.8.9. 12–17 min per clone; this template has a reboot pending in every clone (about 3 min of it). Summary `secure channel ok via \\WIN-OP4EHT86289.lab.test`. Store auto-update block and restore confirmed (VMID 135). |
+| `130` Server 2022, tag `windowsserver2022` | Workgroup, DHCP, 2 cores / 4 GiB | OK, 7 runs (2 lab-side failures: a PVE permission error, a stale worker); 6:36 with the first-boot trigger change (was 7:45). |
+| `137` Ubuntu cloud image, tag `guestos-linux` | cloud-init, DHCP | OK, 6 runs, 1–3 min. |
+
+Not re-run on the current build: static IP, Configure disks, ODJ, bulk, Server
+2019 / 2025, a real `OU=…` with a least-privilege join account (open items in
+[SMOKE_BACKLOG.md](SMOKE_BACKLOG.md)).
 
 ## Lab-validated Linux (maintainer)
 

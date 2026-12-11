@@ -5,7 +5,8 @@ trust self-signed Caddy and skip Proxmox API cert checks.
 
 ## GuestOS (Caddy)
 
-1. Replace the lab self-signed material under `deploy/caddy/` with a certificate
+1. Replace the lab self-signed `deploy/caddy/certs/cert.pem` and `key.pem` (mounted
+   into Caddy as `/etc/caddy/certs/`) with a certificate
    trusted by operator browsers and by the PDM host (Let's Encrypt, internal CA, etc.).
 2. Set `GUESTOS_TLS_HOST` to the public DNS name clients use.
 3. Rebuild/restart Compose so Caddy serves the new cert:

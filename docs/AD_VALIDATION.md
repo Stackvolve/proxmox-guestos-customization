@@ -35,7 +35,10 @@ The join account does not need to be Domain Admin. It needs create-computer
 rights in the **target OU** (and, for Offline Domain Join, from the GuestOS host).
 
 
-## Lab status (2026-08-16 — GuestOS 2.8.0)
+## Lab status (historical snapshot, 2026-08-16 — GuestOS 2.8.0)
+
+Current-build results (2026-12, Win11 25H2 late join with secure-channel check)
+are in [VALIDATED_MATRIX.md](VALIDATED_MATRIX.md#current-build-2026-12).
 
 | Check | Result |
 |-------|--------|
@@ -71,7 +74,8 @@ python3 scripts/lab_bulk_win11_ad_smoke.py --poll
 
 Lab smokes refuse to start when Proxmox free RAM is below
 `(guests × ram) + 4 GiB` reserve (`scripts/lab_smoke_preflight.py`).
-Override only with `--skip-ram-check` / `LAB_SMOKE_SKIP_RAM_CHECK=1`.
+Override with `--skip-ram-check` (`LAB_SMOKE_SKIP_RAM_CHECK=1` is honoured only by
+`scripts/lab_bulk_dhcp_smoke.py`).
 
 ## Credential hardening (pre-Sysprep)
 
@@ -161,4 +165,4 @@ credential-based `JoinDomain` path was abandoned (always `0x52e`, ~15 min cost).
 ## Security
 
 Join passwords stay server-side when using profile credentials; they are never sent to the browser.
-On the guest (2.6.7+), `setup.ps1` scrubs `SetupPs1B64` / `C:\GuestOS\setup.ps1` after join so the AD password is not left on disk.
+On the guest (2.6.7+), `setup.ps1` scrubs `SetupPs1B64` / `C:\GuestOS\setup.ps1` at final completion (after the post-join reboot) so the AD password is not left on disk.

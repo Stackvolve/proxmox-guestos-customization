@@ -55,6 +55,7 @@ provision exceptions directly in Proxmox VE.
 | Inflight batches | **10** (`BULK_MAX_INFLIGHT_BATCHES`) |
 | Win11 cores / RAM / disks | **8** / **65536 MB** / **600 GB** |
 | Server cores / RAM / disks | **16** / **65536 MB** / **2048 GB** |
+| Linux cores / RAM / disks (single deploys) | **16** / **65536 MB** / **2048 GB** |
 | Storage warn / block | **65%** / **80%** used on template boot storage |
 
 Template family is classified primarily by Proxmox tags:

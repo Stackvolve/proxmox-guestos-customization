@@ -10,6 +10,7 @@ Batch-specific controls and limits are in [BULK_PROVISIONING.md](BULK_PROVISIONI
 |---------|--------------|--------------|
 | Task `FAILURE` early (“Invalid sysprep input”) | Bad hostname/IP/domain/`manage_disks` | Task message; Server name/tag for disks |
 | Stuck ~60–85% “Waiting for QEMU Guest Agent” | Guest agent / first-boot loop | Console on clone; QGA package; template health |
+| Long wait at ~60% “Windows pending reboot; waiting”, then “restarting once before Sysprep” | Template captured with a reboot pending or servicing unfinished (`SYSPREP_READINESS=probe`) | Expected, not a failure: the clone finishes servicing and restarts once. To remove the wait, boot the template, install updates and reboot until no reboot is pending, then convert back |
 | Stuck ~88–92% after Sysprep | Shutdown wait missed / hung generalize | Console; agent bounce; orphaned clone VMID in task; worker logs `[sysprep]:` + Panther probe lines |
 | Task `FAILURE` `sysprep_guest_failed` | Sysprep validate failed in guest (AppX/Copilot/unattend) | Task message includes Panther log excerpt. For "installed for a user, but not provisioned for all users" (0x80073cf2) GuestOS (`SYSPREP_APPX_GUARD`, default on) already blocked Store updates, removed the apps Sysprep named and ran Sysprep once more; a failure after that means the template itself carries the problem: on the template remove the named app for all users (`Remove-AppxPackage -Package <name> -AllUsers`) or re-provision it, then re-clone |
 | Fail writing unattend / setup before Sysprep | QGA `file-write` ACL / agent overload | Worker log: `agent file-write` / Permission denied — see [QGA file writes](#qga-file-writes) |
@@ -33,9 +34,9 @@ Batch-specific controls and limits are in [BULK_PROVISIONING.md](BULK_PROVISIONI
 `setup.ps1` is persisted as `HKLM\SOFTWARE\GuestOS\SetupPs1B64` before Sysprep
 (specialize deletes loose copies under Sysprep/ProgramData; embedding the script
 in unattend hung Sysprep in lab). Specialize registers scheduled task
-**`GuestOS-Setup`** (SYSTEM, AtStartup +45s plus a short Once+repeat catch-up
-for the first post-Sysprep boot — AtStartup alone is missed when the task is
-registered during specialize), which extracts the script to
+**`GuestOS-Setup`** (SYSTEM, AtStartup +45s plus a first-boot trigger 30 s
+after registration that repeats every minute for 24 h — AtStartup alone is
+missed when the task is registered during specialize), which extracts the script to
 `C:\Windows\Temp\GuestOS-setup.ps1` via `GuestOS-FirstLogon.cmd`. There is **no**
 AutoLogon / FirstLogonCommands. Markers:
 

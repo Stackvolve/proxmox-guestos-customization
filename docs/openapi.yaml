@@ -1,11 +1,11 @@
 openapi: 3.0.3
 info:
   title: GuestOS machine API
-  version: 2.6.6
+  version: 2.8.8
   description: |
     Sysprep customize sidecar for Proxmox (template → clone → Sysprep → verify).
     Authenticate with `Authorization: Bearer <token>` or `X-Api-Token`.
-    App version is 2.6.6+; `min_pdm_guestos` remains 2.3.0 for PDM fork compatibility.
+    App version is 2.8.8+; `min_pdm_guestos` remains 2.3.0 for PDM fork compatibility.
 servers:
   - url: https://guestos.example.com
 paths:
@@ -30,7 +30,7 @@ paths:
                 properties:
                   version:
                     type: string
-                    example: '2.6.6'
+                    example: '2.8.8'
                     description: GuestOS application version (VERSION file)
                   min_pdm_guestos:
                     type: string
@@ -138,13 +138,13 @@ paths:
                   type: string
                 dns_servers:
                   type: string
-        domain_ou:
-          type: string
-          description: >
-            Target OU distinguished name. Must be an organizationalUnit (OU=…).
-            CN=Computers is rejected. Blank is filled from the profile OU when
-            present; otherwise admit fails if the domain default is still
-            CN=Computers (unless redircmp already points at an OU).
+                domain_ou:
+                  type: string
+                  description: >
+                    Target OU distinguished name. Must be an organizationalUnit (OU=…).
+                    CN=Computers is rejected. Blank is filled from the profile OU when
+                    present; otherwise admit fails if the domain default is still
+                    CN=Computers (unless redircmp already points at an OU).
       responses:
         '200':
           description: Bind succeeded
@@ -358,6 +358,127 @@ paths:
           description: Validation error
         '401':
           description: Unauthorized
+  /api/templates/{vmid}/disks:
+    get:
+      summary: Inventory a template's bus disks (Configure disks planner)
+      security:
+        - bearerAuth: []
+        - apiToken: []
+      parameters:
+        - name: vmid
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: remote_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Disk inventory
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vmid:
+                    type: integer
+                  boot_key:
+                    type: string
+                    example: scsi0
+                  disks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                        bus:
+                          type: string
+                        index:
+                          type: integer
+                        size_gb:
+                          type: number
+                          nullable: true
+                        serial:
+                          type: string
+                          nullable: true
+                        storage:
+                          type: string
+                        is_boot:
+                          type: boolean
+        '400':
+          description: Not a template, bad remote, or inventory failed
+        '401':
+          description: Unauthorized
+  /start_linux_cloudinit_workflow:
+    post:
+      summary: Start clone + Proxmox cloud-init workflow for a Linux template
+      description: Field reference and examples in docs/LINUX_TEMPLATE.md.
+      security:
+        - bearerAuth: []
+        - apiToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [template_vmid, hostname]
+              properties:
+                template_vmid:
+                  type: integer
+                remote_id:
+                  type: string
+                hostname:
+                  type: string
+                cores:
+                  type: integer
+                ram:
+                  type: integer
+                  description: MiB
+                bridge:
+                  type: string
+                network_mode:
+                  type: string
+                  enum: [dhcp, static]
+                ip_address:
+                  type: string
+                netmask:
+                  type: integer
+                gateway:
+                  type: string
+                dns_servers:
+                  type: string
+                ciuser:
+                  type: string
+                cipassword:
+                  type: string
+                  format: password
+                sshkeys:
+                  type: string
+                os_disk_gb:
+                  type: integer
+                detach_cloudinit_after_ready:
+                  type: boolean
+              additionalProperties: true
+      responses:
+        '200':
+          description: Enqueued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task_id:
+                    type: string
+                    format: uuid
+        '400':
+          description: Validation error
+        '401':
+          description: Unauthorized
   /start_sysprep_bulk_workflow:
     post:
       summary: Start clone + Sysprep workflow for many desktops
@@ -499,6 +620,12 @@ components:
             Optional Windows product key for specialize. When omitted on Server VL
             images, GuestOS injects a matched Microsoft GVLK. Never auto-injected
             for Evaluation SKUs or when guest edition cannot be read.
+        domain_profile:
+          type: string
+          description: Named profile from DOMAIN_PROFILES_JSON; fills blank DNS/VLAN (does not join by itself).
+        use_domain_profile_credentials:
+          type: boolean
+          description: With join_domain, use the join account stored in that profile.
         join_domain:
           type: boolean
           default: false

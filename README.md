@@ -53,6 +53,8 @@ Windows path is **Sysprep-only** (template → clone → guest agent). In-place 
 - Domain join: TCP preflight to DC (53/88/389) when joining; Target OU must be a real `OU=…` (`CN=Computers` and a blank field that still maps there are refused at admit); soft warning path if join fails after Sysprep.
 - **Customization Specs** tab: named reusable presets (no admin password stored); apply in the wizard / via `spec_id`.
 - **Bulk Win11 provisioning:** CSV rows (`hostname,ip/prefix[,vlan]`), shared gateway/DNS, batch monitor, idempotent API (single NIC).
+- **Windows readiness and self-recovery:** Sysprep starts when the clone reports no pending reboot and no servicing work (not after a fixed sleep), with one restart when a template carries a pending reboot; `setup.ps1` waits for Windows OOBE to finish before it removes template accounts or joins the domain; on Win10/11 a Store-app guard keeps Store updates from breaking Sysprep; a hung QEMU guest agent is restarted from inside the guest.
+- **Domain verify:** after the join the guest checks its secure channel to a DC, and the job summary names the DC that answered.
 - **Safeguards:** batch/day/inflight limits; Win11 vs Server cores/RAM/disk caps; storage warn@65% / block@80%; live CSV duplicate hostname/IP checks; clone VMID collision retries.
 - **PVE visibility:** `lifecycle-*` stage tags during deploy; failed clones renamed `failed-<host>` and tagged `failed-customization` (no auto-delete).
 - **Family-aware UI:** bulk mode for `windows11` only; Configure disks for Server templates only.
@@ -64,7 +66,7 @@ Windows path is **Sysprep-only** (template → clone → guest agent). In-place 
 2. **Windows single:** Clone + Sysprep → guest agent writes unattend + `setup.ps1` → `sysprep /generalize /oobe /shutdown`.
 3. **Linux:** Clone + cloud-init → power on → guest-agent verify (optional OS disk grow / detach cloud-init drive).
 4. **Bulk (Win11):** submit shared settings + CSV desktops → one Celery task per row → Jobs filtered by `batch_id`.
-5. After Windows OOBE, scheduled task **`GuestOS-Setup`** (SYSTEM AtStartup) runs `setup.ps1` (network, cleanup, optional domain join) and leaves the login screen — **no AutoLogon**.
+5. After Windows OOBE, scheduled task **`GuestOS-Setup`** (SYSTEM; at startup, plus a first-boot trigger every minute) runs `setup.ps1` once OOBE has finished (network, template account cleanup, optional domain join) and leaves the login screen — **no AutoLogon**.
 6. GuestOS verifies setup markers / hostname / expected static IP via the guest agent.
 
 From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launch` → wizard.
@@ -86,7 +88,7 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 | [docs/WINDOWS_TEMPLATE.md](docs/WINDOWS_TEMPLATE.md) | Windows golden-image checklist + tags |
 | [docs/LINUX_TEMPLATE.md](docs/LINUX_TEMPLATE.md) | Linux cloud-init golden image + API |
 | [docs/VALIDATED_MATRIX.md](docs/VALIDATED_MATRIX.md) | Lab-tested OS/edition matrix + community asks |
-| [docs/SMOKE_BACKLOG.md](docs/SMOKE_BACKLOG.md) | Next-round lab smoke checklist (NTP, …) |
+| [docs/SMOKE_BACKLOG.md](docs/SMOKE_BACKLOG.md) | Lab smoke runner, open checks and recent results |
 | [docs/BULK_PROVISIONING.md](docs/BULK_PROVISIONING.md) | Batch provisioning, quotas, caps |
 | [docs/TLS_PRODUCTION.md](docs/TLS_PRODUCTION.md) | Trusted TLS / `PROXMOX_VERIFY_SSL` |
 | [docs/PDM_INTEGRATION.md](docs/PDM_INTEGRATION.md) | Machine API + PDM + lab notes |
@@ -94,6 +96,7 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 | [docs/FAILURE_RUNBOOK.md](docs/FAILURE_RUNBOOK.md) | Failure triage + limit saturation |
 | [docs/VMWARE_GAP_ANALYSIS.md](docs/VMWARE_GAP_ANALYSIS.md) | Security + functionality assessment vs vSphere Customization Spec |
 | [docs/AD_VALIDATION.md](docs/AD_VALIDATION.md) | AD join layers, profiles, lab smoke notes |
+| [docs/OFFLINE_DOMAIN_JOIN.md](docs/OFFLINE_DOMAIN_JOIN.md) | Optional Offline Domain Join (`DOMAIN_JOIN_ODJ`, off by default) |
 
 ### Docker Compose (recommended)
 
@@ -257,7 +260,10 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `BULK_MAX_INFLIGHT_BATCHES` | `10` | Max concurrent bulk batches |
 | `BULK_MAX_CONCURRENT_PER_REMOTE` / `BULK_MAX_CONCURRENT_GLOBAL` | `10` / `10` | Inflight clone/sysprep caps |
 | `PROVISION_MAX_PER_DAY` | `20` | Daily task quota |
-| `WIN11_*` / `SERVER_*` | see `.env.example` | Cores / RAM / disk ceilings per template family |
+| `WIN11_MAX_CORES` / `WIN11_MAX_RAM_MB` / `WIN11_MAX_DISK_GB` | `8` / `65536` / `600` | Win11 template family ceilings |
+| `SERVER_MAX_CORES` / `SERVER_MAX_RAM_MB` / `SERVER_MAX_DISK_GB` | `16` / `65536` / `2048` | Windows Server family ceilings |
+| `LINUX_MAX_CORES` / `LINUX_MAX_RAM_MB` / `LINUX_MAX_DISK_GB` | `16` / `65536` / `2048` | Linux template ceilings |
+| `LINUX_BOOT_SETTLE_SECONDS` / `LINUX_AGENT_STABLE_SECONDS` | `45` / `20` | Linux: wait after first boot / agent hold before verify |
 | `STORAGE_WARN_PCT` / `STORAGE_BLOCK_PCT` | `65` / `80` | Storage used% warn / block |
 | `SYSPREP_BOOT_SETTLE_SECONDS` / `SYSPREP_AGENT_STABLE_SECONDS` | `180` / `60` | `fixed` mode: first-boot sleep / agent hold. `probe` mode: grace for a servicing flag that never clears / upper bound for the agent hold |
 | `SYSPREP_READINESS` | `probe` | `probe`: wait until Windows reports uptime, no pending reboot and no TiWorker before Sysprep. `fixed`: previous sleep-based waits |
@@ -276,13 +282,15 @@ Proxmox privilege checklist: [docs/INSTALL.md](docs/INSTALL.md#proxmox-privilege
 Smoke helpers (after `.env` is set):
 
 ```bash
+# One clone end to end (Windows or Linux), masked logs in tmp/smoke-logs/; --help lists options
+venv/bin/python scripts/smoke/guestos_smoke.py --help
 venv/bin/python scripts/smoke_check.py
 python3 scripts/pdm_api_smoke.py --base-url "https://${GUESTOS_TLS_HOST}" --token "$GUESTOS_API_TOKEN"
 # Lab self-signed: add --insecure to pdm_api_smoke.py
 # Full-feature lab smoke (AD join + disks on Server; --no-disks for Win11):
 # python3 scripts/lab_full_feature_smoke.py --base-url http://127.0.0.1:5001 --template-vmid 130 --poll
 # python3 scripts/lab_full_feature_smoke.py --template-vmid 127 --no-disks --poll
-# Win11 bulk AD (2 VDIs, DHCP, DNS=192.168.123.191):
+# Win11 bulk AD (2 VDIs, DHCP; pass --dns-servers for your lab, default is the old lab DC):
 # python3 scripts/lab_bulk_win11_ad_smoke.py --poll
 ```
 

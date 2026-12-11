@@ -8,7 +8,7 @@ self-signed shortcuts live in [PDM_INTEGRATION.md](PDM_INTEGRATION.md)
 
 | Piece | Role | How you install it |
 |-------|------|--------------------|
-| **GuestOS** | Sidecar that clones Windows templates and runs Sysprep customize | Docker Compose (or Podman Compose) on a Linux host that can reach Proxmox APIs |
+| **GuestOS** | Sidecar that clones Windows templates (Sysprep customize) and Linux templates (cloud-init) | Docker Compose (or Podman Compose) on a Linux host that can reach Proxmox APIs |
 | **PDM GuestOS fork** *(optional)* | Thin PDM UI + server proxy: **Customize** button + **GuestOS** task tab | Debian `.deb` packages built from the fork, installed on the PDM host |
 
 You can run **GuestOS alone** (browser UI + machine API). PDM is optional glue
@@ -372,7 +372,7 @@ sudo apt-mark hold proxmox-datacenter-manager proxmox-datacenter-manager-ui
 ```bash
 sudo install -o www-data -g www-data -m 640 /dev/null \
   /etc/proxmox-datacenter-manager/guestos.cfg
-sudoeditor /etc/proxmox-datacenter-manager/guestos.cfg
+sudoedit /etc/proxmox-datacenter-manager/guestos.cfg
 ```
 
 Format is Proxmox simple-config (`key: value`). Example:
