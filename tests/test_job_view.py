@@ -273,3 +273,18 @@ def test_workflow_page_join_row_tucks_notes_away(client, app):
     assert 'path not recorded yet' not in page
     notes_at = page.index('id="join-summary-notes"')
     assert page.index('could not reach the DC') > notes_at
+
+
+def test_result_card_domain_check_is_short_when_joined():
+    from app.job_view import result_summary
+
+    ok = result_summary(WIN11_OK, 'SUCCESS')
+    texts = [c['text'] for c in ok['checks']]
+    assert texts[-1] == (
+        'Joined lab.test with Add-Computer, secure channel OK (WIN-OP4EHT86289.lab.test)'
+    )
+    assert all('ou=(empty)' not in t and 'host DC' not in t for t in texts)
+
+    failed = result_summary(WIN11_SOFT_FAIL, 'SUCCESS')
+    domain_rows = [c for c in failed['checks'] if c['text'].startswith('domain[')]
+    assert domain_rows and not domain_rows[0]['ok']  # raw text kept as the diagnosis

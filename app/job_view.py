@@ -144,6 +144,33 @@ def _check_ok(text):
     return not any(word in low for word in _BAD_WORDS)
 
 
+_METHOD_LABEL = {'odj': 'Offline Domain Join', 'add-computer': 'Add-Computer'}
+
+
+def _check_text(part, ok):
+    """Readable text for one verify check.
+
+    A successful domain check comes back as e.g. ``domain[lab.test]: joined
+    (lab.test, add-computer, host DC unreachable, ou=(empty), secure channel ok
+    via \\\\DC01)``; the card shows ``Joined lab.test with Add-Computer, secure
+    channel OK (DC01)``. Failed checks keep the raw text, which is the
+    diagnosis. The full message stays under "Full result message".
+    """
+    if not ok:
+        return part
+    m = _DOMAIN_RE.match(part)
+    if not m or m.group('state').lower() != 'joined':
+        return part
+    text = f"Joined {m.group('domain')}"
+    method = _METHOD_RE.search(part[m.end():])
+    if method:
+        text += f" with {_METHOD_LABEL[method.group(1).lower()]}"
+    dc = _DC_RE.search(part)
+    if dc:
+        text += f", secure channel OK ({dc.group('dc')})"
+    return text
+
+
 def result_summary(message, status):
     """Split a finished job's message into headline facts and per-check rows."""
     message = message or ''
@@ -151,7 +178,8 @@ def result_summary(message, status):
     checks = []
     if tail:
         for part in [p.strip() for p in tail.split('; ') if p.strip()]:
-            checks.append({'text': part, 'ok': _check_ok(part)})
+            ok = _check_ok(part)
+            checks.append({'text': _check_text(part, ok), 'ok': ok})
     domain = None
     m = _DOMAIN_RE.search(message)
     if m:
