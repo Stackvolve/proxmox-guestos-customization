@@ -477,3 +477,34 @@ def test_sysprep_workflow_no_rerun_when_nothing_removed(app, monkeypatch):
     status, code, _log, _msg = _run_workflow(app, 'other-failure')
     assert status == 'FAILURE' and code == 'sysprep_guest_failed'
     assert calls['sysprep_cmd'] == 1
+
+
+def test_sysprep_workflow_progress_never_goes_backwards(app, monkeypatch):
+    """The progress bar must not step back (it did: Store guard 75 → credential check 72)."""
+    import app.celery_app as ca
+    import app.domain_guest_probe as probe
+
+    _patch_workflow_side_effects(monkeypatch, clone_vmid=9081)
+    app.config['SYSPREP_APPX_GUARD'] = True
+    seen = []
+    real_update = ca.update_task_progress
+
+    def _record(task_id, progress, message, *a, **kw):
+        seen.append(progress)
+        return real_update(task_id, progress, message, *a, **kw)
+
+    def _probe(vmid, data, on_progress=None, **kw):
+        if on_progress:
+            on_progress('Checking domain credentials...')
+
+    monkeypatch.setattr(ca, 'update_task_progress', _record)
+    monkeypatch.setattr(probe, 'probe_domain_credentials_in_guest', _probe)
+    task_id = str(uuid.uuid4())
+    with app.app_context():
+        db.session.add(Task(id=task_id, name='Sysprep Workflow', description='monotonic'))
+        db.session.commit()
+        sysprep_workflow_task.run(task_id, _workflow_data(
+            join_domain=True, domain_name='lab.test',
+            domain_username='join@lab.test', domain_password='x'))
+    assert seen == sorted(seen), seen
+    assert 77 in seen, seen  # the credential check ran
