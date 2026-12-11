@@ -8,7 +8,7 @@ needs community reports**.
 **GuestOS release when this matrix was last updated:** see [VERSION](../VERSION)
 (matrix date below). Prefer current `main` / latest GHCR tag when testing.
 
-**Matrix date:** 2026-12-10 (current build: Win11 25H2 DHCP+AD, Server 2022
+**Matrix date:** 2026-12-11 (current build: Win11 25H2 DHCP+AD, Server 2022
 workgroup, Ubuntu; see [Current build](#current-build-2026-12)). Rows not
 re-run since are from the 2026-08 rounds on GuestOS **2.7.1–2.8.2**.
 
@@ -40,14 +40,14 @@ Lab smoke helpers: `scripts/smoke/guestos_smoke.py` (one clone end to end, see
 
 ### Current build (2026-12)
 
-Runs on 2026-12-09 and 2026-12-10 while building 2.8.8 and 2.8.9 (readiness
+Runs on 2026-12-09 to 2026-12-11 while building 2.8.8 to 2.8.10 (readiness
 probe, OOBE-aware `setup.ps1`, first-boot trigger, Store-app guard, in-guest
 QEMU agent restart). New lab network: VLAN 5, DC/DNS
 `192.168.124.191`, domain `lab.test`.
 
 | Template | Run | Result |
 |----------|-----|--------|
-| `121` Win11 **25H2** (build 26200), tag `windows11` | DHCP + AD via late `Add-Computer`, blank Target OU, Domain Admin join account, 2–6 cores / 4–8 GiB | OK, 9 of 11 runs; the 2 failures (a verify failure while fixing the OOBE race, and the lost guest agent on VMID 136) led to fixes in 2.8.8 and 2.8.9. 12–17 min per clone; this template has a reboot pending in every clone (about 3 min of it). Summary `secure channel ok via \\WIN-OP4EHT86289.lab.test`. Store auto-update block and restore confirmed (VMID 135). |
+| `121` Win11 **25H2** (build 26200), tag `windows11` | DHCP + AD via late `Add-Computer`, blank Target OU, Domain Admin join account, 2–6 cores / 4–8 GiB | OK, 11 of 13 runs (2 more on 2026-12-11 with the 2.8.10 UI: 16:35 and 17:31); the 2 failures (a verify failure while fixing the OOBE race, and the lost guest agent on VMID 136) led to fixes in 2.8.8 and 2.8.9. 12–18 min per clone; this template has a reboot pending in every clone (about 3 min of it). Summary `secure channel ok via \\WIN-OP4EHT86289.lab.test`. Store auto-update block and restore confirmed (VMID 135). |
 | `130` Server 2022, tag `windowsserver2022` | Workgroup, DHCP, 2 cores / 4 GiB | OK, 7 runs (2 lab-side failures: a PVE permission error, a stale worker); 6:36 with the first-boot trigger change (was 7:45). |
 | `137` Ubuntu cloud image, tag `guestos-linux` | cloud-init, DHCP | OK, 6 runs, 1–3 min. |
 
