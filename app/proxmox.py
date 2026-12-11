@@ -1672,29 +1672,126 @@ def _unlock_guest_path(vmid, file_path):
     )
 
 
+_QGA_RESTART_TASK = 'GuestOS-RestartQGA'
+
+# Runs as a SYSTEM scheduled task, independent of qemu-ga: stopping the agent
+# cannot cut it off between "stop" and "start". A hung agent can sit in
+# STOP_PENDING, so wait for the stop, kill qemu-ga.exe if it never stops,
+# then keep starting the service until it runs. Logs to
+# C:\\Windows\\Temp\\GuestOS-RestartQGA.log and removes its own task.
+_QGA_RESTART_INNER_PS = (
+    "$log = 'C:\\Windows\\Temp\\GuestOS-RestartQGA.log'; "
+    "function L($m) { ((Get-Date).ToString('s') + ' ' + $m) | Add-Content -LiteralPath $log }; "
+    "function P { [string](Get-CimInstance Win32_Service -Filter \"Name='QEMU-GA'\").ProcessId }; "
+    "Start-Sleep -Seconds 3; "
+    "L ('start state=' + (Get-Service -Name QEMU-GA).Status + ' pid=' + (P)); "
+    "Stop-Service -Name QEMU-GA -Force -NoWait -ErrorAction SilentlyContinue; "
+    "$sw = [Diagnostics.Stopwatch]::StartNew(); "
+    "while ((Get-Service -Name QEMU-GA).Status -ne 'Stopped' -and $sw.Elapsed.TotalSeconds -lt 20) "
+    "{ Start-Sleep -Seconds 1 }; "
+    "if ((Get-Service -Name QEMU-GA).Status -ne 'Stopped') { "
+    "L ('stop hung (' + (Get-Service -Name QEMU-GA).Status + '); killing qemu-ga.exe'); "
+    "Get-Process -Name qemu-ga -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; "
+    "Start-Sleep -Seconds 3 }; "
+    "L ('stopped=' + (Get-Service -Name QEMU-GA).Status + ' after ' + [int]$sw.Elapsed.TotalSeconds + 's'); "
+    # Give the virtio-serial port a moment before the new agent opens it.
+    "Start-Sleep -Seconds 5; "
+    "for ($i = 0; $i -lt 30; $i++) { "
+    "if ((Get-Service -Name QEMU-GA).Status -eq 'Running') { break }; "
+    "Start-Service -Name QEMU-GA -ErrorAction SilentlyContinue; "
+    "Start-Sleep -Seconds 2 }; "
+    "L ('end state=' + (Get-Service -Name QEMU-GA).Status + ' pid=' + (P) + ' tries=' + $i); "
+    f"Unregister-ScheduledTask -TaskName '{_QGA_RESTART_TASK}' -Confirm:$false "
+    "-ErrorAction SilentlyContinue"
+)
+
+
+def _ps_encoded(script):
+    return base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+
+
+def _qga_restart_command():
+    """Guest command that schedules the qemu-ga restart and returns at once."""
+    inner = _ps_encoded(_QGA_RESTART_INNER_PS)
+    outer = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "
+        f"'-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {inner}'; "
+        "$p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest; "
+        "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+        "-ExecutionTimeLimit (New-TimeSpan -Minutes 5); "
+        f"Register-ScheduledTask -TaskName '{_QGA_RESTART_TASK}' -Action $a -Principal $p "
+        "-Settings $s -Force | Out-Null; "
+        f"Start-ScheduledTask -TaskName '{_QGA_RESTART_TASK}'; "
+        "Write-Output 'GUESTOS_QGA_RESTART scheduled'"
+    )
+    return (
+        'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass '
+        f'-EncodedCommand {_ps_encoded(outer)}'
+    )
+
+
+def _qga_legacy_restart_command():
+    # ``start`` treats the first quoted argument as a window title.
+    return (
+        'cmd.exe /c start /b "" powershell.exe -NoProfile -WindowStyle Hidden '
+        '-Command "Restart-Service -Name QEMU-GA -Force"'
+    )
+
+
+def _wait_for_agent_drop(proxmox, node, vmid, timeout=25, poll=2):
+    """Return True once the agent stops answering (the restart began)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            proxmox.nodes(node).qemu(vmid).agent.ping.post()
+        except Exception:  # noqa: BLE001
+            return True
+        time.sleep(poll)
+    return False
+
+
 def _restart_qemu_guest_agent(vmid):
     """Restart Windows qemu-ga so a timed-out file-write drops its handle.
 
     ``agent/file-write`` truncates the destination as soon as it opens it. If
     that call times out, qemu-ga can keep the handle and later overwrites fail
-    with a sharing violation. The restart is detached because stopping the
-    service kills the agent that launched it.
+    with a sharing violation; restarting the agent drops the handle.
+
+    The restart runs in a one-off SYSTEM scheduled task. Launching
+    ``Restart-Service`` through the agent itself (the old way) raced: stopping
+    the service could kill that process before it started the service again,
+    leaving the guest with no agent at all (seen on Win11, VMID 136).
     """
     proxmox = get_proxmox_api()
     node = _get_vm_node(vmid)
     if not node:
         raise Exception(f"VM {vmid} not found.")
-    # ``start`` treats the first quoted argument as a window title.
-    command = (
-        'cmd.exe /c start /b "" powershell.exe -NoProfile -WindowStyle Hidden '
-        '-Command "Restart-Service -Name QEMU-GA -Force"'
-    )
     logging.warning(
         'VM %s: restarting QEMU guest agent to release a locked file', vmid,
     )
-    proxmox.nodes(node).qemu(vmid).agent.exec.post(command=command)
-    time.sleep(3)
-    wait_for_guest_agent(vmid, timeout=90, stable_for=8, poll=4, drop_reset=24)
+    scheduled = False
+    try:
+        out = _run_command_in_guest_once(vmid, _qga_restart_command()) or ''
+        scheduled = 'GUESTOS_QGA_RESTART scheduled' in out
+        if not scheduled:
+            logging.warning('VM %s: qemu-ga restart task: unexpected output %r',
+                            vmid, out.strip()[:200])
+    except Exception as e:  # noqa: BLE001
+        # A busy agent can time out on guest-exec yet still run the command;
+        # the task may already be restarting it.
+        logging.warning('VM %s: scheduling qemu-ga restart: %s', vmid, e)
+    dropped = _wait_for_agent_drop(proxmox, node, vmid)
+    if not scheduled and not dropped:
+        logging.warning('VM %s: qemu-ga restart task did not start; using direct restart', vmid)
+        try:
+            proxmox.nodes(node).qemu(vmid).agent.exec.post(command=_qga_legacy_restart_command())
+        except Exception as e:  # noqa: BLE001
+            logging.warning('VM %s: direct qemu-ga restart: %s', vmid, e)
+        dropped = _wait_for_agent_drop(proxmox, node, vmid)
+    if not dropped:
+        logging.info('VM %s: qemu-ga did not visibly drop during restart', vmid)
+    wait_for_guest_agent(vmid, timeout=120, stable_for=8, poll=4, drop_reset=24)
 
 
 def _write_file_to_guest_via_exec_once(vmid, raw, file_path):
