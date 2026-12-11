@@ -1,4 +1,4 @@
-# Agent integration (MCP server + Agent Skill)
+# Stackvolve GuestOS agent integration (MCP server + Agent Skill)
 
 GuestOS ships two pieces so AI agents (Claude Code, Claude Desktop, Cursor,
 OpenClaw and other MCP or Agent Skills clients) can provision VMs through it:

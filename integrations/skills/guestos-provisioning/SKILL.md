@@ -1,9 +1,9 @@
 ---
 name: guestos-provisioning
-description: Provision customized Windows and Linux VMs on Proxmox VE through GuestOS (clone a template, Sysprep with optional Active Directory join, or cloud-init, then verify through the QEMU guest agent). Use when the user asks to create, clone, deploy or customize a VM on Proxmox with GuestOS, join a new Windows VM to a domain, roll out several Windows 11 desktops, or check or explain a GuestOS job.
+description: Provision customized Windows and Linux VMs on Proxmox VE through Stackvolve GuestOS (clone a template, Sysprep with optional Active Directory join, or cloud-init, then verify through the QEMU guest agent). Use when the user asks to create, clone, deploy or customize a VM on Proxmox with GuestOS, join a new Windows VM to a domain, roll out several Windows 11 desktops, or check or explain a GuestOS job.
 ---
 
-# GuestOS provisioning
+# Stackvolve GuestOS provisioning
 
 GuestOS clones a Proxmox **template** and customizes the clone: Windows through
 Sysprep (hostname, network, optional AD join), Linux through cloud-init. It then

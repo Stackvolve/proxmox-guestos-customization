@@ -1,4 +1,4 @@
-# GuestOS MCP server
+# Stackvolve GuestOS MCP server
 
 A small [Model Context Protocol](https://modelcontextprotocol.io) server that
 lets agent tools drive GuestOS through its REST API. Python 3.9+, standard

@@ -126,7 +126,7 @@ class Server:
             self._result(msg_id, {
                 'protocolVersion': self.protocol_version,
                 'capabilities': {'tools': {'listChanged': False}},
-                'serverInfo': {'name': 'guestos', 'title': 'GuestOS for Proxmox',
+                'serverInfo': {'name': 'guestos', 'title': 'Stackvolve GuestOS',
                                'version': __version__},
                 'instructions': INSTRUCTIONS,
             })
