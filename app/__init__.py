@@ -105,6 +105,7 @@ app = create_app()
 # ``@app.route`` / ``@celery.task`` / ``@login_manager.user_loader`` decorators
 # register against the configured objects above.
 from app import routes, celery_app  # noqa: E402,F401
+from app import catalog_api  # noqa: E402,F401
 from app.schema import ensure_task_schema  # noqa: E402
 
 with app.app_context():

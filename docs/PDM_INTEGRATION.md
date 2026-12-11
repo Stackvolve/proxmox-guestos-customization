@@ -155,6 +155,13 @@ curl -fk -X POST "$GUESTOS_URL/start_sysprep_workflow" \
   }'
 ```
 
+Instead of `administrator_password`, a client can send `"admin_secret": "<name>"`
+to use a password held server-side in `LOCAL_ADMIN_SECRETS_JSON` (names via
+`GET /api/admin_secrets`); a spec can name one too. A Windows start with neither
+is rejected. Optional `request_id` (or an `Idempotency-Key` header) makes a retry
+return the existing task instead of cloning again. See
+[AGENT_INTEGRATION.md](AGENT_INTEGRATION.md).
+
 `domain_profile` (optional) fills blank DNS/VLAN from `DOMAIN_PROFILES_JSON` and does
 **not** join AD by itself. Set `join_domain: true` (and usually
 `use_domain_profile_credentials: true`) to join using that same profile.

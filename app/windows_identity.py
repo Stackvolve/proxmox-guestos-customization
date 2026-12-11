@@ -95,6 +95,9 @@ DEFAULT_WORKGROUP = 'WORKGROUP'
 
 # Spec JSON keys that may be stored (never passwords).
 SPEC_ALLOWED_KEYS = frozenset({
+    # Name of a server-held local admin password (LOCAL_ADMIN_SECRETS_JSON),
+    # never the password itself.
+    'admin_secret',
     'timezone',
     'locale',
     'workgroup',

@@ -27,6 +27,7 @@ Windows path is **Sysprep-only** (template → clone → guest agent). In-place 
 3. Open the UI, change the default password, run one **Clone + Sysprep** or **Linux cloud-init** smoke.
 4. *(Optional)* For VDI fleets, use **Bulk desktops** on a Win11 template — [docs/BULK_PROVISIONING.md](docs/BULK_PROVISIONING.md).
 5. *(Optional / advanced)* Wire **Proxmox Datacenter Manager** with the AGPL GuestOS fork — [docs/INSTALL.md](docs/INSTALL.md) §3 and [PDM integration](docs/PDM_INTEGRATION.md).
+6. *(Optional)* Let **Claude, Cursor or another agent** drive GuestOS through the bundled MCP server and Agent Skill — [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md).
 
 ### Screenshots
 
@@ -97,6 +98,7 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 | [docs/VMWARE_GAP_ANALYSIS.md](docs/VMWARE_GAP_ANALYSIS.md) | Security + functionality assessment vs vSphere Customization Spec |
 | [docs/AD_VALIDATION.md](docs/AD_VALIDATION.md) | AD join layers, profiles, lab smoke notes |
 | [docs/OFFLINE_DOMAIN_JOIN.md](docs/OFFLINE_DOMAIN_JOIN.md) | Optional Offline Domain Join (`DOMAIN_JOIN_ODJ`, off by default) |
+| [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md) | MCP server + Agent Skill so Claude, Cursor and other agents can drive GuestOS (no passwords through the agent) |
 
 ### Docker Compose (recommended)
 
@@ -236,6 +238,7 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `GUESTOS_LAUNCH_TTL` | Launch token lifetime seconds (default `300`) |
 | `GUESTOS_CORS_ORIGINS` | Empty disables CORS (preferred). Comma-separated origins, or `*` for lab-only direct browser calls |
 | `PVE_REMOTES_JSON` | Named remotes for multi-cluster; omit `remote_id` in requests to use default `PROXMOX_*` |
+| `LOCAL_ADMIN_SECRETS_JSON` | Named local Administrator passwords held server-side, e.g. `{"lab-default": "…"}`. API callers and specs send `admin_secret` (the name) instead of `administrator_password` — used by the [agent integration](docs/AGENT_INTEGRATION.md) |
 
 ### Optional — AD, paths, runtime plumbing
 

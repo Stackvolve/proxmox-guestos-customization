@@ -1,0 +1,69 @@
+# GuestOS failures: what they mean
+
+Condensed from `docs/FAILURE_RUNBOOK.md` in the GuestOS repository. Use it to
+explain a failed or slow job; do not act on a VM beyond reading its status.
+
+## Before the clone (HTTP 400 / 409 from a start tool)
+
+- **Validation** (`hostname`, `ip_address`, `cores`, `ram`, `domain_ou`):
+  the message names the field. Windows hostnames are at most 15 characters.
+- **Unknown domain profile / spec / admin_secret / remote_id**: use the names
+  from `guestos_list_presets` and `guestos_list_templates`.
+- **administrator_password or admin_secret is required**: no admin secret was
+  given and the spec does not name one. Pick a configured name; never ask for
+  the password.
+- **Computer exists / bad OU**: GuestOS checked AD over LDAP. Use another
+  hostname or a real `OU=...` (`CN=Computers` is refused).
+- **Limits**: daily quota, running-job limit, batch size, storage at or above
+  the block threshold. No in-app override; a Proxmox admin decides.
+- **409 request_id already used for a different workflow**: get a fresh
+  preview (new `request_id`).
+
+## While running (by progress)
+
+- **0-50% clone**: a full clone of a large disk takes a while.
+- **50-85% boot / readiness**: waiting for the QEMU guest agent and for
+  Windows to have no pending reboot. A template captured with pending updates
+  adds one restart here; that is expected.
+- **88-92% Sysprep**: generalize and shutdown, usually 2-5 minutes. Stuck here
+  points at a hung Sysprep; the clone console tells more.
+- **95-99% first boot, setup, verify**: OOBE, network, domain join. A Windows
+  11 domain join takes 5-10 minutes. Stuck at 95% for a long time with no log
+  movement usually means the verify worker is down
+  (`guestos_server_info` → `verify_worker`).
+- **~98% waiting for setup** on a Server Evaluation image: product key / OOBE
+  issue; the operator should check the console.
+
+## Error codes
+
+| `error.code` | Meaning |
+|---|---|
+| `validation` | Input rejected by the worker; nothing usable was created, or the clone is tagged failed. |
+| `domain_cred_probe` | Before Sysprep, the join account could not bind to a DC from inside the clone. The message carries `class=`, `guest_ip=`, `username=` (never a password). Usually VLAN/DHCP/DNS, sometimes the account. |
+| `sysprep_guest_failed` | Sysprep failed in the guest. For Windows 11 "installed for a user but not provisioned for all users" the template carries the problem. |
+| `sysprep_timeout` | Sysprep did not shut the clone down in time. |
+| `verify` | Sysprep ran, verification failed (hostname, IP or domain). The VM may be usable. |
+| `verify_exception` | The verify step crashed. Check worker health/logs. |
+| `time_limit` | Workflow hit its time limit (~4h). |
+| `stale` | No update for `TASK_STALE_AFTER_SECONDS` (default 6h); marked failed by the janitor. |
+| `secrets_stash` | Server could not stash secrets (Redis/database). Nothing was cloned. |
+
+## Domain results
+
+- `domain.joined: true` and `secure_channel: ok` (with `dc`): clean join.
+- `secure_channel: unknown`: joined, but the probe could not confirm the
+  channel. Usually fine; worth a look if logons fail.
+- `secure_channel: broken`: joined, but the machine account cannot
+  authenticate. Time skew, a duplicate computer object, or DC replication.
+- `joined: false` with `failure_class`:
+  - `not_an_ou`: Target OU empty or `CN=Computers` (Windows 11 24H2/25H2 refuse
+    the default container). Set a real OU in the profile.
+  - other classes: credentials, DNS, or DC reachability from the guest VLAN.
+  The job event log has `join-diag:` lines; ask for `include_log: true` on
+  `guestos_get_job` to read them.
+
+## Failed clones
+
+GuestOS never deletes a failed clone. It renames it `failed-<hostname>`, tags it
+`failed-customization` and `lifecycle-failed`, and records its VMID on the job.
+Report that VMID; removal is the user's decision, made in Proxmox.

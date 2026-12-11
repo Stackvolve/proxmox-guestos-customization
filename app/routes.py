@@ -44,6 +44,7 @@ from app.provision_limits import (
     provision_limits_snapshot,
 )
 from app.bulk_validate import validate_bulk_items
+from app.admin_secrets import resolve_admin_password
 from app.validators import ValidationError
 from app.util import public_error_text
 from flask_login import login_user, logout_user, login_required, current_user
@@ -282,6 +283,53 @@ def _admit_domain_directory_checks(data):
     """Hostname uniqueness + OU DN validate after TCP preflight (join only)."""
     from app.domain_credentials import run_admit_directory_checks
     run_admit_directory_checks(data)
+
+
+_REQUEST_ID_MAX = 64
+
+
+def _single_start_request_id(data):
+    """Pop the optional idempotency key for a single start.
+
+    Taken from the ``Idempotency-Key`` header or ``request_id`` in the body
+    (header wins). Returns ``(request_id_or_None, error_response_or_None)``.
+    """
+    body_value = data.pop('request_id', None)
+    raw = request.headers.get('Idempotency-Key') or body_value or ''
+    request_id = str(raw).strip()
+    if not request_id:
+        return None, None
+    if len(request_id) > _REQUEST_ID_MAX:
+        msg = f'request_id must be at most {_REQUEST_ID_MAX} characters.'
+        return None, _json_field_error(msg, request_id=msg)
+    return request_id, None
+
+
+def _single_start_replay(request_id, task_name):
+    """Return the earlier response when ``request_id`` already started a job.
+
+    Only single (non-batch) tasks are matched, so a bulk ``request_id`` cannot
+    collide with a single start. A failed or finished job is replayed too:
+    retrying with a new ``request_id`` is how a caller asks for a new VM.
+    """
+    if not request_id:
+        return None
+    task = (
+        Task.query.filter(Task.request_id == request_id, Task.batch_id.is_(None))
+        .order_by(Task.timestamp.asc())
+        .first()
+    )
+    if not task:
+        return None
+    if task.name != task_name:
+        msg = 'request_id was already used for a different workflow.'
+        return jsonify({'error': msg, 'errors': {'request_id': msg}}), 409
+    return jsonify({
+        'task_id': task.id,
+        'request_id': request_id,
+        'idempotent_replay': True,
+        'status': task.status,
+    })
 
 
 @login_manager.user_loader
@@ -853,6 +901,12 @@ def linux_form():
 @with_session_csrf
 def start_sysprep_workflow():
     data = request.json or {}
+    request_id, err = _single_start_request_id(data)
+    if err:
+        return err
+    replay = _single_start_replay(request_id, 'Sysprep Workflow')
+    if replay:
+        return replay
     ok, err = resolve_spec_from_request(data)
     if not ok:
         msg, fields = err
@@ -867,6 +921,11 @@ def start_sysprep_workflow():
     template_vmid = data.get('template_vmid')
     if not template_vmid:
         return _json_field_error('template_vmid is required.', template_vmid='Required.')
+    try:
+        resolve_admin_password(data)
+    except ValidationError as e:
+        msg = public_error_text(e)
+        return _json_field_error(msg, administrator_password=msg)
 
     # Validate template with resolved remotes, but never enqueue PVE secrets.
     from app.remotes import attach_pve_override
@@ -922,6 +981,7 @@ def start_sysprep_workflow():
         hostname=(hostname or None),
         template_vmid=int(data['template_vmid']) if str(data.get('template_vmid', '')).isdigit() else None,
         remote_id=(data.get('remote_id') or None),
+        request_id=request_id,
         submitter=_request_submitter(),
         options_json=options_to_json(data),
     )
@@ -944,6 +1004,9 @@ def start_sysprep_workflow():
     )
 
     resp = {'task_id': task_id}
+    if request_id:
+        resp['request_id'] = request_id
+        resp['idempotent_replay'] = False
     if warnings:
         resp['warnings'] = warnings
     return jsonify(resp)
@@ -1017,6 +1080,12 @@ def start_appliance_workflow():
 def start_linux_cloudinit_workflow():
     """Clone a Linux template and customize via Proxmox cloud-init + QGA verify."""
     data = request.json or {}
+    request_id, err = _single_start_request_id(data)
+    if err:
+        return err
+    replay = _single_start_replay(request_id, 'Linux Cloud-Init Workflow')
+    if replay:
+        return replay
     data['os_family'] = 'linux'
     ok, err = resolve_pve_remote(data, _json_field_error)
     if not ok:
@@ -1067,6 +1136,7 @@ def start_linux_cloudinit_workflow():
         hostname=(hostname or None),
         template_vmid=int(data['template_vmid']) if str(data.get('template_vmid', '')).isdigit() else None,
         remote_id=(data.get('remote_id') or None),
+        request_id=request_id,
         submitter=_request_submitter(),
         options_json=options_to_json(data),
     )
@@ -1089,6 +1159,9 @@ def start_linux_cloudinit_workflow():
     )
 
     resp = {'task_id': task_id}
+    if request_id:
+        resp['request_id'] = request_id
+        resp['idempotent_replay'] = False
     if warnings:
         resp['warnings'] = warnings
     if caps:
@@ -1130,6 +1203,11 @@ def start_sysprep_bulk_workflow():
     except ValidationError as e:
         msg = public_error_text(e, fallback='Invalid bulk items.')
         return _json_field_error(msg, items=msg)
+    try:
+        resolve_admin_password(shared)
+    except ValidationError as e:
+        msg = public_error_text(e)
+        return _json_field_error(msg, administrator_password=msg)
 
     request_id = (
         request.headers.get('Idempotency-Key')

@@ -337,6 +337,17 @@ paths:
       security:
         - bearerAuth: []
         - apiToken: []
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          schema:
+            type: string
+            maxLength: 64
+          required: false
+          description: >
+            Optional idempotency key (or request_id in the body; the header wins).
+            A repeat with the same key returns the existing task with
+            idempotent_replay=true instead of cloning again.
       requestBody:
         required: true
         content:
@@ -345,17 +356,112 @@ paths:
               $ref: '#/components/schemas/SysprepStart'
       responses:
         '200':
-          description: Enqueued
+          description: Enqueued (or idempotent replay)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartResponse'
+        '400':
+          description: Validation error
+        '401':
+          description: Unauthorized
+        '409':
+          description: request_id already used for a different workflow
+  /api/templates:
+    get:
+      summary: List Windows and Linux Proxmox templates GuestOS can customize
+      security:
+        - bearerAuth: []
+        - apiToken: []
+      parameters:
+        - in: query
+          name: os_family
+          schema:
+            type: string
+            enum: [all, windows, linux]
+            default: all
+        - in: query
+          name: remote_id
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Template list
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  task_id:
+                  templates:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TemplateInfo'
+                  count:
+                    type: integer
+                  remote_id:
                     type: string
-                    format: uuid
+                    nullable: true
         '400':
-          description: Validation error
+          description: Bad os_family or unknown remote_id
+        '401':
+          description: Unauthorized
+        '502':
+          description: Proxmox unreachable
+  /api/domain_profiles:
+    get:
+      summary: Configured domain profiles without credentials
+      security:
+        - bearerAuth: []
+        - apiToken: []
+      responses:
+        '200':
+          description: Profile list (never includes the join account or password)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  domain_profiles:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        domain_name:
+                          type: string
+                        dns_servers:
+                          type: string
+                        vlan:
+                          type: integer
+                        domain_ou:
+                          type: string
+                        has_join_credentials:
+                          type: boolean
+                  count:
+                    type: integer
+        '401':
+          description: Unauthorized
+  /api/admin_secrets:
+    get:
+      summary: Names of server-held local Administrator passwords (LOCAL_ADMIN_SECRETS_JSON)
+      security:
+        - bearerAuth: []
+        - apiToken: []
+      responses:
+        '200':
+          description: Secret names only; values are never returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  admin_secrets:
+                    type: array
+                    items:
+                      type: string
+                  count:
+                    type: integer
         '401':
           description: Unauthorized
   /api/templates/{vmid}/disks:
@@ -420,6 +526,17 @@ paths:
       security:
         - bearerAuth: []
         - apiToken: []
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          schema:
+            type: string
+            maxLength: 64
+          required: false
+          description: >
+            Optional idempotency key (or request_id in the body; the header wins).
+            A repeat with the same key returns the existing task with
+            idempotent_replay=true instead of cloning again.
       requestBody:
         required: true
         content:
@@ -463,22 +580,24 @@ paths:
                   type: integer
                 detach_cloudinit_after_ready:
                   type: boolean
+                request_id:
+                  type: string
+                  maxLength: 64
+                  description: Optional idempotency key (Idempotency-Key header wins).
               additionalProperties: true
       responses:
         '200':
-          description: Enqueued
+          description: Enqueued (or idempotent replay)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  task_id:
-                    type: string
-                    format: uuid
+                $ref: '#/components/schemas/StartResponse'
         '400':
           description: Validation error
         '401':
           description: Unauthorized
+        '409':
+          description: request_id already used for a different workflow
   /start_sysprep_bulk_workflow:
     post:
       summary: Start clone + Sysprep workflow for many desktops
@@ -515,6 +634,57 @@ components:
       in: header
       name: X-Api-Token
   schemas:
+    StartResponse:
+      type: object
+      properties:
+        task_id:
+          type: string
+          format: uuid
+        request_id:
+          type: string
+          description: Present when the caller sent a request_id / Idempotency-Key
+        idempotent_replay:
+          type: boolean
+          description: true when the key already started this task; nothing new was cloned
+        status:
+          type: string
+          description: Current task status (replays only)
+        warnings:
+          type: array
+          items:
+            type: string
+    TemplateInfo:
+      type: object
+      properties:
+        vmid:
+          type: integer
+        name:
+          type: string
+        node:
+          type: string
+        ostype:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        os_family:
+          type: string
+          enum: [windows, linux]
+        workflow:
+          type: string
+          enum: [sysprep, cloudinit]
+        windows_family:
+          type: string
+          enum: [win11, server]
+          description: Windows only; decides caps, bulk and disk planner availability
+        windows_family_source:
+          type: string
+          enum: [tag, name, ostype, default]
+        bulk_allowed:
+          type: boolean
+        manage_disks_allowed:
+          type: boolean
     CustomizationSpec:
       type: object
       properties:
@@ -547,12 +717,14 @@ components:
           description: Non-secret fields only; secrets are stripped server-side
     SysprepStart:
       type: object
+      description: >
+        Either administrator_password or admin_secret (directly or through the
+        spec) is required; a request with neither is rejected.
       required:
         - template_vmid
         - hostname
         - cores
         - ram
-        - administrator_password
       properties:
         template_vmid:
           type: integer
@@ -604,7 +776,9 @@ components:
           type: string
         spec_id:
           type: integer
-          description: Apply a saved Customization Spec (non-secret fields); admin password still required
+          description: >
+            Apply a saved Customization Spec (non-secret fields). A spec may name
+            an admin_secret; otherwise send administrator_password or admin_secret.
         spec_name:
           type: string
         nics:
@@ -614,6 +788,20 @@ components:
             type: object
         administrator_password:
           type: string
+          description: Local Administrator password. Wins over admin_secret when both are sent.
+        admin_secret:
+          type: string
+          description: >
+            Name of a server-held local Administrator password from
+            LOCAL_ADMIN_SECRETS_JSON (see GET /api/admin_secrets). Lets API
+            clients and agents start Windows jobs without handling the password.
+        request_id:
+          type: string
+          maxLength: 64
+          description: >
+            Optional idempotency key for single starts (the Idempotency-Key
+            header wins). Ignored inside bulk shared; bulk uses its top-level
+            request_id.
         product_key:
           type: string
           description: >
