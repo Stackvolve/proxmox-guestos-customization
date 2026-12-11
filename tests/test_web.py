@@ -113,7 +113,8 @@ def test_index_uses_base_layout_with_csrf_meta(client, monkeypatch):
     assert b'csrf-token' in resp.data
     assert b'js/csrf.js' in resp.data
     assert b'css/app.css' in resp.data
-    assert b'Proxmox GuestOS' in resp.data
+    assert b'Stackvolve GuestOS' in resp.data
+    assert b'Proxmox GuestOS' not in resp.data
     assert b'app-version' in resp.data
     assert b'v' + client.application.config['APP_VERSION'].encode() in resp.data
     assert b'Clone + Sysprep (customize)' in resp.data
@@ -205,6 +206,7 @@ def test_sysprep_form_wizard_includes_csrf_and_payload_fields(client, monkeypatc
     assert b'id="test_domain_profile_btn"' in html
     assert b'id="domain_cred_test_continue_note"' in html
     assert b'dns_servers_join_hint' in html
+    assert b'<summary>More details</summary>' in html  # ODJ note stays out of the main hint
     assert b'Locks DNS and VLAN to the selected profile' in html
     assert b'js/validate.js' in html
     assert b'js/wizard.js' in html

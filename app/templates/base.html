@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{% block title %}Proxmox GuestOS{% endblock %}</title>
+    <title>{% block title %}Stackvolve GuestOS{% endblock %}</title>
     <link href="{{ url_for('static', filename='css/bootstrap-5.3.0.min.css') }}" rel="stylesheet">
     <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
     <script src="{{ url_for('static', filename='js/csrf.js') }}"></script>
@@ -14,7 +14,7 @@
     <nav class="navbar navbar-expand-sm app-navbar">
         <div class="container-fluid" style="max-width: var(--gos-max-wide); margin: 0 auto;">
             <a class="navbar-brand" href="{% if current_user.is_authenticated %}{{ url_for('index') }}{% else %}{{ url_for('login') }}{% endif %}">
-                Proxmox GuestOS
+                Stackvolve GuestOS
             </a>
             <div class="d-flex gap-2 align-items-center ms-auto">
                 <span class="app-version" title="Application version{% if app_build_time %} · image built {{ app_build_time }}{% endif %}">v{{ app_version }}{% if app_build_time %} · {{ app_build_time }}{% endif %}</span>

@@ -490,7 +490,11 @@ def select_linux_template():
 def task_status(task_id):
     task = Task.query.get(task_id)
     if task:
-        return jsonify(task.to_dict(include_log=True))
+        from app.job_view import job_view
+
+        payload = task.to_dict(include_log=True)
+        payload['view'] = job_view(task)
+        return jsonify(payload)
     return jsonify({'error': 'Task not found'}), 404
 
 @app.route('/api/health')
@@ -823,6 +827,12 @@ def sysprep_form():
         default_locale=DEFAULT_LOCALE,
         default_workgroup=DEFAULT_WORKGROUP,
         specs=specs,
+        workflow_flags={
+            'odj': bool(app.config.get('DOMAIN_JOIN_ODJ')),
+            'appx_guard': bool(app.config.get('SYSPREP_APPX_GUARD', True)),
+            'readiness': (app.config.get('SYSPREP_READINESS') or 'probe'),
+            'restart_if_pending': bool(app.config.get('SYSPREP_RESTART_IF_PENDING', True)),
+        },
     )
 
 

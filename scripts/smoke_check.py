@@ -138,7 +138,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
 
-    print("Proxmox GuestOS Customization - Tier-0 read-only smoke check")
+    print("Stackvolve GuestOS - Tier-0 read-only smoke check")
     print("(no VMs are created, modified, or deleted)")
 
     with app.app_context():

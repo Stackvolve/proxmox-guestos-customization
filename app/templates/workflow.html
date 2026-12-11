@@ -1,17 +1,52 @@
 {% extends "base.html" %}
 {% block title %}Task Status{% endblock %}
 {% block content %}
-<h1>Task Status</h1>
-<p class="page-lead">Live progress for the background job. Options and errors stay available after the run finishes.</p>
+<div class="d-flex flex-wrap align-items-baseline gap-2 mb-1">
+  <h1 class="mb-0">{% if task and task.hostname %}{{ task.hostname }}{% else %}Task Status{% endif %}</h1>
+  <span id="job-status-badge" class="badge text-bg-secondary">{{ task.status if task else '—' }}</span>
+  <span class="ms-auto small text-muted">Elapsed <span id="job-elapsed" class="fw-semibold font-monospace">—</span></span>
+</div>
+<p class="page-lead">Live progress for the background job. Options, the job log and errors stay available after the run finishes.</p>
+
+<div id="status-container" class="card mb-3">
+  <div class="card-body">
+    <ol id="job-stages" class="job-stages list-unstyled mb-3" aria-label="Workflow stages"></ol>
+    <div class="progress mb-2" style="height: 0.65rem;">
+        <div id="progress-bar" class="progress-bar" role="progressbar" style="width: 0%;" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
+    </div>
+    <p id="status-message" class="mb-1" aria-live="polite"></p>
+    <p id="stage-hint" class="form-text mb-0"></p>
+  </div>
+</div>
+
+<div id="result-container" class="mb-3" style="display: none;">
+    <div id="result-alert" class="alert mb-2" role="alert"></div>
+    <div id="result-card" class="card mb-2" style="display: none;">
+      <div class="card-body">
+        <dl id="result-facts" class="row mb-2 small"></dl>
+        <ul id="result-checks" class="result-checks list-unstyled small mb-2"></ul>
+        <details>
+          <summary class="small text-muted">Full result message</summary>
+          <pre id="result-raw" class="small mb-0 mt-1 p-2 bg-light border rounded" style="white-space: pre-wrap;"></pre>
+        </details>
+      </div>
+    </div>
+    <div id="result-error-details" class="mb-2" style="display: none;">
+      <pre class="small p-2 bg-light border rounded text-danger" style="max-height: 16rem; overflow: auto; white-space: pre-wrap;"></pre>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a href="{{ url_for('jobs_page') }}" class="btn btn-outline-secondary">Back to Jobs</a>
+        <a href="{{ url_for('index') }}" class="btn btn-primary">New customization</a>
+    </div>
+</div>
 
 {% if task %}
 <div class="card mb-3">
   <div class="card-body">
     <h2 class="h6">Job</h2>
     <dl class="row mb-0 small">
-      <dt class="col-sm-3">Hostname</dt><dd class="col-sm-9">{{ task.hostname or '—' }}</dd>
       <dt class="col-sm-3">Template</dt><dd class="col-sm-9">{{ task.template_vmid or '—' }}</dd>
-      <dt class="col-sm-3">Result VM</dt><dd class="col-sm-9">{{ task.result_vmid or '—' }}</dd>
+      <dt class="col-sm-3">Result VM</dt><dd class="col-sm-9" id="job-result-vm">{{ task.result_vmid or '—' }}</dd>
       <dt class="col-sm-3">Options</dt>
       <dd class="col-sm-9">
         {% set chips = task.options_chips() %}
@@ -29,17 +64,20 @@
       {% if opts.join_domain %}
       <dt class="col-sm-3">AD join</dt>
       <dd class="col-sm-9" id="join-summary">
-        {% set join_lines = task.join_summary_lines() %}
-        {% if join_lines %}
-          {% for line in join_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}
-        {% else %}
-          <span class="text-muted">requested</span>
-        {% endif %}
+        {% set jv = task.join_view() %}
+        <span id="join-summary-lines">{% for line in jv.lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span>
+        <details class="form-details small text-muted" id="join-summary-notes"{% if not jv.notes %} hidden{% endif %}>
+          <summary>More details</summary>
+          <ul class="mb-0 ps-3" id="join-summary-notes-list">{% for note in jv.notes %}<li>{{ note }}</li>{% endfor %}</ul>
+        </details>
       </dd>
       {% endif %}
       <dt class="col-sm-3">Job log</dt>
       <dd class="col-sm-9">
-        <pre id="job-event-log" class="small mb-0 p-2 bg-light border rounded" style="max-height: 24rem; overflow: auto; white-space: pre-wrap;">{% if task.event_log %}{{ task.event_log }}{% elif task.status in ['SUCCESS', 'FAILURE', 'CANCELLED'] %}No event log for this job (recorded from this GuestOS version onward).{% else %}No events recorded yet.{% endif %}</pre>
+        <details id="job-log-details"{% if task.status not in ['SUCCESS'] %} open{% endif %}>
+          <summary class="small text-muted">Timestamped events (UTC)</summary>
+          <pre id="job-event-log" class="small mb-0 mt-1 p-2 bg-light border rounded" style="max-height: 24rem; overflow: auto; white-space: pre-wrap;">{% if task.event_log %}{{ task.event_log }}{% elif task.status in ['SUCCESS', 'FAILURE', 'CANCELLED'] %}No event log for this job (recorded from this GuestOS version onward).{% else %}No events recorded yet.{% endif %}</pre>
+        </details>
       </dd>
       {% if task.error_code or task.error_details %}
       <dt class="col-sm-3">Error</dt>
@@ -52,71 +90,191 @@
   </div>
 </div>
 {% endif %}
-
-<div id="status-container">
-    <div class="progress mb-3" style="height: 0.65rem;">
-        <div id="progress-bar" class="progress-bar" role="progressbar" style="width: 0%;" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
-    </div>
-    <p id="status-message" class="text-muted mb-0" aria-live="polite"></p>
-</div>
-<div id="result-container" style="display: none;">
-    <div id="result-alert" class="alert" role="alert"></div>
-    <div id="result-error-details" class="mb-3" style="display: none;">
-      <pre class="small p-2 bg-light border rounded text-danger" style="max-height: 16rem; overflow: auto; white-space: pre-wrap;"></pre>
-    </div>
-    <div class="d-grid gap-2">
-        <a href="{{ url_for('jobs_page') }}" class="btn btn-outline-secondary">Back to Jobs</a>
-        <a href="{{ url_for('index') }}" class="btn btn-primary">Back to Template Selection</a>
-    </div>
-</div>
 {% endblock %}
 {% block scripts %}
 <script>
 (function () {
     const progressBar = document.getElementById('progress-bar');
     const statusMessage = document.getElementById('status-message');
+    const stageHint = document.getElementById('stage-hint');
+    const stagesList = document.getElementById('job-stages');
+    const statusBadge = document.getElementById('job-status-badge');
+    const elapsedEl = document.getElementById('job-elapsed');
     const resultContainer = document.getElementById('result-container');
     const resultAlert = document.getElementById('result-alert');
+    const resultCard = document.getElementById('result-card');
+    const resultFacts = document.getElementById('result-facts');
+    const resultChecks = document.getElementById('result-checks');
+    const resultRaw = document.getElementById('result-raw');
     const resultErrorDetails = document.getElementById('result-error-details');
     const statusContainer = document.getElementById('status-container');
     const eventLog = document.getElementById('job-event-log');
     const joinSummary = document.getElementById('join-summary');
-
+    const resultVm = document.getElementById('job-result-vm');
     const urlParts = window.location.pathname.split('/');
     const taskId = urlParts[urlParts.length - 1];
     let pollInterval;
+    let tickInterval;
     let consecutiveErrors = 0;
+    let elapsedBase = null;   // seconds reported by the server
+    let elapsedAt = null;     // client time when it was reported
+    let finished = false;
+
+    const BADGE = {
+        SUCCESS: 'text-bg-success', FAILURE: 'text-bg-danger', CANCELLED: 'text-bg-secondary',
+        PENDING: 'text-bg-light border', STARTED: 'text-bg-primary', PROGRESS: 'text-bg-primary'
+    };
+    const STAGE_MARK = { done: '✓', active: '●', failed: '✕', pending: '○' };
+
+    function fmt(seconds) {
+        if (seconds == null) return '—';
+        seconds = Math.max(0, Math.floor(seconds));
+        const h = Math.floor(seconds / 3600);
+        const m = Math.floor((seconds % 3600) / 60);
+        const s = seconds % 60;
+        const mm = h ? String(m).padStart(2, '0') : String(m);
+        return (h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0');
+    }
+
+    function tick() {
+        if (elapsedBase == null) return;
+        const extra = finished ? 0 : (Date.now() - elapsedAt) / 1000;
+        elapsedEl.textContent = fmt(elapsedBase + extra);
+    }
+
+    function setBadge(status) {
+        statusBadge.className = 'badge ' + (BADGE[status] || 'text-bg-secondary');
+        statusBadge.textContent = status || '—';
+    }
+
+    function renderStages(stages) {
+        stagesList.replaceChildren();
+        let hint = '';
+        (stages || []).forEach(function (st) {
+            const li = document.createElement('li');
+            li.className = 'job-stage job-stage-' + st.state;
+            const mark = document.createElement('span');
+            mark.className = 'job-stage-mark';
+            mark.setAttribute('aria-hidden', 'true');
+            mark.textContent = STAGE_MARK[st.state] || '○';
+            const label = document.createElement('span');
+            label.textContent = st.label;
+            li.append(mark, label);
+            if (st.state === 'active') {
+                li.setAttribute('aria-current', 'step');
+                hint = st.hint || '';
+            }
+            stagesList.appendChild(li);
+        });
+        stageHint.textContent = hint;
+        stagesList.hidden = !(stages && stages.length);
+    }
+
+    function addFact(term, value) {
+        if (!value) return;
+        const dt = document.createElement('dt');
+        dt.className = 'col-sm-3';
+        dt.textContent = term;
+        const dd = document.createElement('dd');
+        dd.className = 'col-sm-9';
+        dd.textContent = value;
+        resultFacts.append(dt, dd);
+    }
+
+    function renderSummary(data) {
+        const view = data.view || {};
+        const summary = view.summary;
+        if (!summary || data.status === 'FAILURE') {
+            resultCard.style.display = 'none';
+            return;
+        }
+        resultFacts.replaceChildren();
+        resultChecks.replaceChildren();
+        addFact('VM ID', data.result_vmid ? String(data.result_vmid) : '');
+        addFact('IP address', data.result_ip_address || '');
+        if (summary.domain) {
+            const d = summary.domain;
+            let text = d.name + (d.joined ? ' — joined' : ' — not joined');
+            if (d.method) text += ' (' + d.method + ')';
+            addFact('Domain', text);
+            if (d.dc) addFact('Secure channel', 'OK via ' + d.dc);
+        }
+        addFact('Duration', view.elapsed || '');
+        (summary.checks || []).forEach(function (c) {
+            const li = document.createElement('li');
+            li.className = c.ok ? 'result-check-ok' : 'result-check-warn';
+            const mark = document.createElement('span');
+            mark.className = 'me-1';
+            mark.setAttribute('aria-hidden', 'true');
+            mark.textContent = c.ok ? '✓' : '⚠';
+            const text = document.createElement('span');
+            text.textContent = c.text;
+            li.append(mark, text);
+            resultChecks.appendChild(li);
+        });
+        resultChecks.hidden = !(summary.checks && summary.checks.length);
+        resultRaw.textContent = data.message || '';
+        resultCard.style.display = 'block';
+    }
 
     async function pollTaskStatus() {
         try {
             const response = await fetch(`{{ url_for('task_status', task_id='') }}${taskId}`);
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const data = await response.json();
+            const view = data.view || {};
             consecutiveErrors = 0;
-
             progressBar.style.width = data.progress + '%';
             progressBar.setAttribute('aria-valuenow', data.progress);
             statusMessage.innerText = data.message || '';
+            setBadge(data.status);
+            renderStages(view.stages);
+            if (view.elapsed_seconds != null) {
+                elapsedBase = view.elapsed_seconds;
+                elapsedAt = Date.now();
+            }
+            finished = !!view.finished || ['SUCCESS', 'FAILURE', 'CANCELLED'].includes(data.status);
+            tick();
+            if (resultVm && data.result_vmid) resultVm.textContent = data.result_vmid;
             if (eventLog && data.event_log) {
                 eventLog.textContent = data.event_log;
             }
-            if (joinSummary && Array.isArray(data.join_summary) && data.join_summary.length) {
-                joinSummary.replaceChildren();
-                data.join_summary.forEach(function (line, i) {
-                    if (i) joinSummary.appendChild(document.createElement('br'));
-                    joinSummary.appendChild(document.createTextNode(line));
+            var join = view.join;
+            if (joinSummary && join && Array.isArray(join.lines) && join.lines.length) {
+                var joinLines = document.getElementById('join-summary-lines');
+                var joinNotes = document.getElementById('join-summary-notes');
+                var joinNotesList = document.getElementById('join-summary-notes-list');
+                joinLines.replaceChildren();
+                join.lines.forEach(function (line, i) {
+                    if (i) joinLines.appendChild(document.createElement('br'));
+                    joinLines.appendChild(document.createTextNode(line));
                 });
+                joinNotesList.replaceChildren();
+                (join.notes || []).forEach(function (note) {
+                    var li = document.createElement('li');
+                    li.textContent = note;
+                    joinNotesList.appendChild(li);
+                });
+                joinNotes.hidden = !(join.notes && join.notes.length);
             }
-
-            if (data.status === 'SUCCESS' || data.status === 'FAILURE' || data.status === 'CANCELLED') {
+            if (finished) {
                 clearInterval(pollInterval);
-                statusContainer.style.display = 'none';
-                resultContainer.style.display = 'block';
-
-                // Do not auto-redirect on success — keep options/error reviewable.
+                clearInterval(tickInterval);
                 if (data.status === 'SUCCESS') {
-                    resultAlert.classList.add('alert-success');
-                    resultAlert.innerText = data.message || 'Success';
+                    statusContainer.style.display = 'none';
+                } else {
+                    // Keep the stages and bar; the message moves to the result alert.
+                    statusMessage.hidden = true;
+                    stageHint.hidden = true;
+                }
+                resultContainer.style.display = 'block';
+                resultAlert.className = 'alert mb-2';
+                // Do not auto-redirect on success — keep options/error reviewable.
+                const outcome = view.summary ? view.summary.outcome : null;
+                if (data.status === 'SUCCESS') {
+                    resultAlert.classList.add(outcome === 'warning' ? 'alert-warning' : 'alert-success');
+                    const head = view.summary && view.summary.headline ? view.summary.headline : (data.message || 'Success');
+                    resultAlert.innerText = outcome === 'warning' ? head + ' (with warnings, see below)' : head;
                 } else if (data.status === 'CANCELLED') {
                     resultAlert.classList.add('alert-secondary');
                     resultAlert.innerText = data.message || 'Cancelled';
@@ -124,12 +282,14 @@
                     resultAlert.classList.add('alert-danger');
                     resultAlert.innerText = (data.error_code ? ('[' + data.error_code + '] ') : '') +
                         (data.message || 'Failed');
-                    const detail = data.error_details || data.message || '';
-                    if (detail && resultErrorDetails) {
+                    // Extra detail only when it says more than the alert above.
+                    const detail = (data.error_details || '').trim();
+                    if (detail && detail !== (data.message || '').trim() && resultErrorDetails) {
                         resultErrorDetails.style.display = 'block';
                         resultErrorDetails.querySelector('pre').textContent = detail;
                     }
                 }
+                renderSummary(data);
             }
         } catch (error) {
             consecutiveErrors += 1;
@@ -138,12 +298,14 @@
             // Keep polling through transient network blips; stop after ~1 minute of failures.
             if (consecutiveErrors >= 30) {
                 clearInterval(pollInterval);
+                clearInterval(tickInterval);
                 statusMessage.innerText = 'Stopped polling after repeated errors. Open Jobs to review this task.';
             }
         }
     }
 
     pollInterval = setInterval(pollTaskStatus, 2000);
+    tickInterval = setInterval(tick, 1000);
     pollTaskStatus();
 })();
 </script>

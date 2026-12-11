@@ -2,7 +2,7 @@
 {% block title %}Login{% endblock %}
 {% block content %}
 <h1>Login</h1>
-<p class="page-lead">Sign in to manage Proxmox guest customization.</p>
+<p class="page-lead">Sign in to manage guest OS customization for Proxmox VE.</p>
 <form method="POST" action="{{ url_for('login') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="mb-3">

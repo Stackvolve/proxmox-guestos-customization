@@ -212,6 +212,26 @@ def is_windows_server_2019_template(vmid, node=None, proxmox=None):
     return is_windows_server_template(vmid, node=node, proxmox=proxmox)
 
 
+def describe_windows_family(name, tags, ostype=None):
+    """Return ``(family, source)`` for template metadata, without API calls.
+
+    ``family`` is ``server`` or ``win11`` (same rules as
+    :func:`classify_windows_guest_family`); ``source`` says how it was decided:
+    ``tag``, ``name`` or ``default`` (no tag or name hint; desktop caps apply).
+    """
+    if _tags_indicate_server(tags):
+        return 'server', 'tag'
+    if _tags_indicate_windows11(tags):
+        return 'win11', 'tag'
+    if _looks_like_windows_server_name(name):
+        return 'server', 'name'
+    if _looks_like_windows11_name(name):
+        return 'win11', 'name'
+    if str(ostype or '').strip().lower() == 'win11':
+        return 'win11', 'ostype'
+    return 'win11', 'default'
+
+
 def classify_windows_guest_family(vmid, node=None, proxmox=None):
     """Classify a Windows template as ``server`` or ``win11`` for resource caps.
 
@@ -389,6 +409,14 @@ def get_template_vms(family='windows'):
         else:
             if not is_windows_ostype(ostype):
                 continue
+            family, source = describe_windows_family(
+                vm.get('name') or cfg.get('name'),
+                vm.get('tags') if vm.get('tags') not in (None, '') else cfg.get('tags'),
+                ostype,
+            )
+            vm = dict(vm)
+            vm['guestos_family'] = family
+            vm['guestos_family_source'] = source
         templates.append(vm)
     return templates
 

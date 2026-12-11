@@ -192,6 +192,59 @@ def join_summary_lines(options: dict | None) -> list[str]:
     return lines
 
 
+_JOIN_PATH_TEXT = {
+    'odj': 'Offline Domain Join during Sysprep',
+    'add-computer': 'Add-Computer after first boot',
+}
+
+
+def join_summary_view(options: dict | None, planned_method: str | None = None) -> dict:
+    """AD join row for the job page: one headline plus notes behind a disclosure.
+
+    ``lines`` stay visible (domain + join path, and a misconfigured OU, which
+    breaks the join). ``notes`` are advisory (blank OU, GuestOS-host DC probe)
+    and render under "More details". ``planned_method`` is the server's join
+    path (from ``DOMAIN_JOIN_ODJ``), shown until the worker records the real one.
+    ``join_summary_lines`` keeps the full flat list for the API.
+    """
+    o = options or {}
+    if not o.get('join_domain'):
+        return {'lines': [], 'notes': []}
+    domain = (o.get('domain_name') or '').strip() or 'domain'
+    method = (o.get('domain_join_method') or '').lower()
+    planned = (planned_method or '').lower()
+    if method in _JOIN_PATH_TEXT:
+        headline = f'{domain} · {_JOIN_PATH_TEXT[method]}'
+    elif planned in _JOIN_PATH_TEXT:
+        headline = f'{domain} · {_JOIN_PATH_TEXT[planned]} (planned)'
+    else:
+        headline = domain
+    lines = [headline]
+    notes = []
+    ou = (o.get('domain_ou') or '').strip()
+    if ou:
+        lines.append(f'Target OU {ou}')
+        if ou.lower().startswith('cn=computers,'):
+            lines.append(
+                'WARNING: CN=Computers is a container, not an OU. Add-Computer '
+                'cannot create the account there. Use a real OU=… DN.'
+            )
+    else:
+        notes.append(
+            'No target OU: the account goes to the default computer container. '
+            'For production, set a real OU=… DN.'
+        )
+    if o.get('host_dc_reachable') is True:
+        tgt = (o.get('host_dc_target') or '').strip()
+        notes.append('GuestOS host reached the DC' + (f' ({tgt})' if tgt else '') + '.')
+    elif o.get('host_dc_reachable') is False:
+        notes.append(
+            'The GuestOS host could not reach the DC. This is only a warning: the '
+            'join runs from the VM, and the credential check inside the VM decides.'
+        )
+    return {'lines': lines, 'notes': notes}
+
+
 def parse_options_json(raw: str | None) -> dict:
     if not raw:
         return {}

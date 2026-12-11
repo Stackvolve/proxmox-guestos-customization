@@ -447,7 +447,7 @@ def sysprep_workflow_task(self, task_id, data):
                         probe_domain_credentials_in_guest(
                             new_vmid,
                             data,
-                            on_progress=lambda msg: update_task_progress(task_id, 72, msg),
+                            on_progress=lambda msg: update_task_progress(task_id, 77, msg),
                         )
                     except ValidationError as e:
                         _fail_sysprep_task(
