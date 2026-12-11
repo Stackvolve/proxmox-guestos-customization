@@ -196,6 +196,7 @@ def job_view(task, now=None):
         'elapsed': format_duration(elapsed),
         'finished': task.status in _FINISHED,
         'summary': None,
+        'join': task.join_view() if hasattr(task, 'join_view') else None,
     }
     if task.status in _FINISHED:
         view['summary'] = result_summary(task.message, task.status)

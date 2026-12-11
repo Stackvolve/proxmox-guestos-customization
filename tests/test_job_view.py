@@ -220,3 +220,56 @@ def test_sysprep_review_lists_next_steps_with_flags(client, app, monkeypatch):
     assert b'data-appx-guard="false"' in html
     assert b'data-readiness="fixed"' in html
     assert b'What happens next' in html
+
+
+def test_join_summary_view_planned_path_and_notes():
+    from app.task_options import join_summary_view
+
+    v = join_summary_view(
+        {'join_domain': True, 'domain_name': 'lab.test', 'host_dc_reachable': False},
+        planned_method='add-computer',
+    )
+    assert v['lines'] == ['lab.test · Add-Computer after first boot (planned)']
+    assert any('default computer container' in n for n in v['notes'])
+    assert any('could not reach the DC' in n for n in v['notes'])
+
+    recorded = join_summary_view(
+        {'join_domain': True, 'domain_name': 'lab.test', 'domain_join_method': 'odj',
+         'domain_ou': 'OU=Desktops,DC=lab,DC=test'},
+        planned_method='add-computer',
+    )
+    assert recorded['lines'][0] == 'lab.test · Offline Domain Join during Sysprep'
+    assert 'Target OU OU=Desktops,DC=lab,DC=test' in recorded['lines']
+    assert recorded['notes'] == []
+
+    bad_ou = join_summary_view(
+        {'join_domain': True, 'domain_name': 'lab.test',
+         'domain_ou': 'CN=Computers,DC=lab,DC=test'},
+    )
+    assert bad_ou['lines'][0] == 'lab.test'
+    assert any(line.startswith('WARNING') for line in bad_ou['lines'])
+    assert join_summary_view({'join_domain': False}) == {'lines': [], 'notes': []}
+
+
+def test_workflow_page_join_row_tucks_notes_away(client, app):
+    from app import db
+    from app.models import Task
+    from app.task_options import options_to_json
+
+    tid = '22222222-3333-4444-5555-666666666666'
+    with app.app_context():
+        app.config['DOMAIN_JOIN_ODJ'] = False
+        t = Task(id=tid, name='Sysprep Workflow', status='PROGRESS', progress=60,
+                 message='Waiting', hostname='SMKW1',
+                 options_json=options_to_json({'join_domain': True, 'domain_name': 'lab.test',
+                                               'host_dc_reachable': False}))
+        db.session.add(t)
+        db.session.commit()
+    _login(client)
+    data = client.get(f'/task_status/{tid}').get_json()
+    assert data['view']['join']['lines'] == ['lab.test · Add-Computer after first boot (planned)']
+    page = client.get(f'/workflow/{tid}').get_data(as_text=True)
+    assert 'lab.test · Add-Computer after first boot (planned)' in page
+    assert 'path not recorded yet' not in page
+    notes_at = page.index('id="join-summary-notes"')
+    assert page.index('could not reach the DC') > notes_at

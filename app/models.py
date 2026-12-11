@@ -76,6 +76,15 @@ class Task(db.Model):
 
         return join_summary_lines(self.options())
 
+    def join_view(self):
+        """Short AD join row for the job page (headline + advisory notes)."""
+        from flask import current_app
+
+        from app.task_options import join_summary_view
+
+        planned = 'odj' if current_app.config.get('DOMAIN_JOIN_ODJ') else 'add-computer'
+        return join_summary_view(self.options(), planned_method=planned)
+
     def to_dict(self, include_log=False):
         payload = {
             'id': self.id,

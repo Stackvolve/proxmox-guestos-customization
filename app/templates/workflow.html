@@ -64,12 +64,12 @@
       {% if opts.join_domain %}
       <dt class="col-sm-3">AD join</dt>
       <dd class="col-sm-9" id="join-summary">
-        {% set join_lines = task.join_summary_lines() %}
-        {% if join_lines %}
-          {% for line in join_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}
-        {% else %}
-          <span class="text-muted">requested</span>
-        {% endif %}
+        {% set jv = task.join_view() %}
+        <span id="join-summary-lines">{% for line in jv.lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span>
+        <details class="form-details small text-muted" id="join-summary-notes"{% if not jv.notes %} hidden{% endif %}>
+          <summary>More details</summary>
+          <ul class="mb-0 ps-3" id="join-summary-notes-list">{% for note in jv.notes %}<li>{{ note }}</li>{% endfor %}</ul>
+        </details>
       </dd>
       {% endif %}
       <dt class="col-sm-3">Job log</dt>
@@ -239,12 +239,23 @@
             if (eventLog && data.event_log) {
                 eventLog.textContent = data.event_log;
             }
-            if (joinSummary && Array.isArray(data.join_summary) && data.join_summary.length) {
-                joinSummary.replaceChildren();
-                data.join_summary.forEach(function (line, i) {
-                    if (i) joinSummary.appendChild(document.createElement('br'));
-                    joinSummary.appendChild(document.createTextNode(line));
+            var join = view.join;
+            if (joinSummary && join && Array.isArray(join.lines) && join.lines.length) {
+                var joinLines = document.getElementById('join-summary-lines');
+                var joinNotes = document.getElementById('join-summary-notes');
+                var joinNotesList = document.getElementById('join-summary-notes-list');
+                joinLines.replaceChildren();
+                join.lines.forEach(function (line, i) {
+                    if (i) joinLines.appendChild(document.createElement('br'));
+                    joinLines.appendChild(document.createTextNode(line));
                 });
+                joinNotesList.replaceChildren();
+                (join.notes || []).forEach(function (note) {
+                    var li = document.createElement('li');
+                    li.textContent = note;
+                    joinNotesList.appendChild(li);
+                });
+                joinNotes.hidden = !(join.notes && join.notes.length);
             }
             if (finished) {
                 clearInterval(pollInterval);
