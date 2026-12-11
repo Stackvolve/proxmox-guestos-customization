@@ -732,3 +732,30 @@ def test_no_domain_join_leaves_flag_false():
     _prepare_domain_join(data)  # join_domain not set
     assert data['join_domain'] is False
     assert 'domain_join_b64' not in data
+
+
+@pytest.mark.parametrize('join', [False, True])
+def test_setup_ps1_restores_store_policy_after_oobe(join):
+    """The pre-Sysprep Store-app guard blocks Store auto-update; setup.ps1
+    must put the template's setting back on every finishing path."""
+    data = _base_data()
+    if join:
+        data.update(join_domain=True, domain_name='lab.test',
+                    domain_username='joiner@lab.test', domain_password='p')
+        _prepare_domain_join(data)
+    with flask_app.app_context():
+        _validate_sysprep_network(data)
+        _xml, ps1, _cmd = _render_sysprep_files(data)
+    ps1 = ps1.decode('utf-8-sig')
+    assert 'function Restore-GuestOsStorePolicy' in ps1
+    assert "$mark = 'HKLM:\\SOFTWARE\\GuestOSAppxGuard'" in ps1
+    main = ps1.index('\nRestore-GuestOsStorePolicy\n')
+    # After OOBE has finished and accounts are cleaned up ...
+    assert ps1.index('\nWait-GuestOsOobeSessionEnd\n') < main
+    # ... and before the domain join / pagefile reboot.
+    if join:
+        assert main < ps1.index('Domain join starting')
+    pending = ps1.index('pending_reboot observed -- marking setup done.')
+    assert 'Restore-GuestOsStorePolicy' in ps1[pending:pending + 300]
+    assert 'try { Restore-GuestOsStorePolicy } catch {}' in ps1
+

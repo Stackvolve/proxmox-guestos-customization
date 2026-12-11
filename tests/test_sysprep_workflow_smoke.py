@@ -47,6 +47,11 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
         'ready_pending': False,
         'restarts': [],
         'post_stable': [],
+        'appx': [],
+        'order': [],
+        'remediate': [],
+        'remediate_result': ([], [], []),
+        'power_cycle_failures': [],
     }
 
     def _require_windows(vmid, **kwargs):
@@ -81,6 +86,7 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
 
     def _write_files(vmid, unattended_xml, setup_ps1, setup_complete, **kwargs):
         calls['write_files'] += 1
+        calls['order'].append('write_files')
         assert unattended_xml
         assert setup_ps1
         assert setup_complete
@@ -91,6 +97,9 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
 
     def _power_cycle(task_id, vmid, progress_base=92, agent_stable_for=60):
         calls['post_stable'].append(agent_stable_for)
+        if calls['power_cycle_failures']:
+            from app.sysprep_power import SysprepGuestFailed
+            raise SysprepGuestFailed(calls['power_cycle_failures'].pop(0))
         return True
 
     def _verify(
@@ -133,6 +142,20 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
         return {'uptime': 80, 'guest_uptime': 80, 'pending': False, 'tiworker': False}
 
     monkeypatch.setattr(ca, 'restart_windows_for_pending_reboot', _restart)
+
+    def _block(vmid, on_progress=None):
+        calls['appx'].append(vmid)
+        calls['order'].append('appx')
+        if on_progress:
+            on_progress('Blocking Store app updates before Sysprep...')
+        return {'ran': True, 'skipped': None, 'policy': 'set', 'prev': 'absent', 'error': None}
+
+    def _remediate(vmid, failure_text='', on_progress=None):
+        calls['remediate'].append(failure_text)
+        return calls['remediate_result']
+
+    monkeypatch.setattr(ca, 'block_store_updates', _block)
+    monkeypatch.setattr(ca, 'remediate_unprovisioned_apps', _remediate)
     monkeypatch.setattr(ca, '_ensure_server_product_key', lambda data, vmid: None)
     monkeypatch.setattr(ca, '_write_sysprep_files', _write_files)
     monkeypatch.setattr(ca, 'run_shutdown_command_in_guest', _run_shutdown)
@@ -382,3 +405,75 @@ def test_sysprep_workflow_no_restart_when_disabled_or_clean(app, monkeypatch):
         assert calls['restarts'] == []
     finally:
         app.config['SYSPREP_RESTART_IF_PENDING'] = True
+
+
+_NOT_PROV = ('Sysprep failed in guest (setupact.log): SYSPRP Package '
+             'Microsoft.Copilot_1.2.3.0_x64__8wekyb3d8bbwe was installed for a user, '
+             'but not provisioned for all users.')
+
+
+def _run_workflow(app, description):
+    task_id = str(uuid.uuid4())
+    with app.app_context():
+        db.session.add(Task(id=task_id, name='Sysprep Workflow', description=description))
+        db.session.commit()
+        sysprep_workflow_task.run(task_id, _workflow_data())
+        task = db.session.get(Task, task_id)
+        return task.status, task.error_code, task.event_log or '', task.message or ''
+
+
+def test_sysprep_workflow_blocks_store_updates_before_sysprep_files(app, monkeypatch):
+    calls = _patch_workflow_side_effects(monkeypatch, clone_vmid=9075)
+    app.config['SYSPREP_APPX_GUARD'] = True
+    status, _code, log, _msg = _run_workflow(app, 'appx')
+    assert status == 'SUCCESS'
+    assert 'Store auto-update blocked' in log
+    assert calls['appx'] == [9075]
+    assert calls['order'].index('appx') < calls['order'].index('write_files')
+    assert calls['remediate'] == []  # Sysprep passed: nothing removed
+
+
+def test_sysprep_workflow_appx_guard_off(app, monkeypatch):
+    calls = _patch_workflow_side_effects(monkeypatch, clone_vmid=9076)
+    calls['power_cycle_failures'] = [_NOT_PROV]
+    app.config['SYSPREP_APPX_GUARD'] = False
+    try:
+        status, code, _log, _msg = _run_workflow(app, 'off')
+    finally:
+        app.config['SYSPREP_APPX_GUARD'] = True
+    assert calls['appx'] == [] and calls['remediate'] == []
+    assert status == 'FAILURE' and code == 'sysprep_guest_failed'
+    assert calls['sysprep_cmd'] == 1
+
+
+def test_sysprep_workflow_removes_named_apps_and_reruns_sysprep_once(app, monkeypatch):
+    calls = _patch_workflow_side_effects(monkeypatch, clone_vmid=9077)
+    pkg = 'Microsoft.Copilot_1.2.3.0_x64__8wekyb3d8bbwe'
+    calls['power_cycle_failures'] = [_NOT_PROV]
+    calls['remediate_result'] = ([pkg], [pkg], [])
+    status, _code, log, _msg = _run_workflow(app, 'retry')
+    assert status == 'SUCCESS'
+    assert calls['remediate'] == [_NOT_PROV]
+    assert calls['sysprep_cmd'] == 2  # original + one rerun
+    assert 'Removed 1 user-only Store app(s): ' + pkg in log
+    assert 'Running Sysprep again' in log
+
+
+def test_sysprep_workflow_fails_when_retry_also_fails(app, monkeypatch):
+    calls = _patch_workflow_side_effects(monkeypatch, clone_vmid=9078)
+    pkg = 'Microsoft.Copilot_1.2.3.0_x64__8wekyb3d8bbwe'
+    calls['power_cycle_failures'] = [_NOT_PROV, _NOT_PROV]
+    calls['remediate_result'] = ([pkg], [pkg], [])
+    status, code, _log, _msg = _run_workflow(app, 'retry-fail')
+    assert status == 'FAILURE' and code == 'sysprep_guest_failed'
+    assert len(calls['remediate']) == 1  # one remediation only
+    assert calls['sysprep_cmd'] == 2
+
+
+def test_sysprep_workflow_no_rerun_when_nothing_removed(app, monkeypatch):
+    calls = _patch_workflow_side_effects(monkeypatch, clone_vmid=9079)
+    calls['power_cycle_failures'] = ['Sysprep failed in guest (setuperr.log): something else']
+    calls['remediate_result'] = ([], [], [])
+    status, code, _log, _msg = _run_workflow(app, 'other-failure')
+    assert status == 'FAILURE' and code == 'sysprep_guest_failed'
+    assert calls['sysprep_cmd'] == 1

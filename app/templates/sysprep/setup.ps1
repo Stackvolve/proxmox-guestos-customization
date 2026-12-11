@@ -142,6 +142,30 @@ function Clear-GuestOsWinlogonSecrets {
         }
     } catch {}
 }
+function Restore-GuestOsStorePolicy {
+    # Undo the pre-Sysprep Store-app guard (app/appx_guard.py): put the Store
+    # AutoDownload policy back to what the template had. Idempotent.
+    $mark = 'HKLM:\SOFTWARE\GuestOSAppxGuard'
+    if (-not (Test-Path $mark)) { return }
+    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore'
+    try {
+        $prev = [string](Get-ItemProperty -Path $mark -ErrorAction Stop).PrevAutoDownload
+        if ([string]::IsNullOrEmpty($prev) -or $prev -eq 'absent') {
+            Remove-ItemProperty -Path $policy -Name AutoDownload -ErrorAction SilentlyContinue
+            if ((Test-Path $policy) -and -not (Get-Item -Path $policy).Property -and
+                -not (Get-ChildItem -Path $policy -ErrorAction SilentlyContinue)) {
+                Remove-Item -Path $policy -Force -ErrorAction SilentlyContinue
+            }
+        } else {
+            if (-not (Test-Path $policy)) { New-Item -Path $policy -Force | Out-Null }
+            Set-ItemProperty -Path $policy -Name AutoDownload -Value ([int]$prev) -Type DWord
+        }
+        Remove-Item -Path $mark -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Output "setup.ps1: Store auto-update policy restored (AutoDownload was $prev)."
+    } catch {
+        Write-Output "setup.ps1: Store policy restore warning: $($_.Exception.Message)"
+    }
+}
 function Remove-GuestOsOobeProfiles([int]$Attempts = 1) {
     # OOBE accounts' profiles (folder + ProfileList entry). Matched by path, so
     # it also works after the account is gone. A profile that was just signed
@@ -234,6 +258,7 @@ function Wait-GuestOsNetworkReady {
 if (Test-GuestOsPendingReboot) {
     Write-Output "setup.ps1: pending_reboot observed -- marking setup done."
     Remove-GuestOsOobeProfiles -Attempts 3
+    Restore-GuestOsStorePolicy
     Write-GuestOsSetupMarker -Status done -Detail 'ok-after-reboot'
     Scrub-GuestOsSetupArtifacts
     Disable-GuestOsSetupTask
@@ -825,6 +850,9 @@ Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue |
 # domain-join / pagefile reboot below (win11-logonui-bad-password).
 Clear-GuestOsWinlogonSecrets
 
+# Store updates were blocked before Sysprep; OOBE is finished, so restore.
+Restore-GuestOsStorePolicy
+
 # Scrub plaintext admin password from answer files left on disk (Winlogon
 # DefaultPassword should already be absent without AutoLogon).
 Remove-Item -LiteralPath 'C:\Windows\System32\Sysprep\unattended.xml' -Force -ErrorAction SilentlyContinue
@@ -1055,6 +1083,7 @@ if ($pagefileLetter) {
 } catch {
     $msg = $_.Exception.Message
     Write-Output "setup.ps1: FATAL: $msg"
+    try { Restore-GuestOsStorePolicy } catch {}
     try { Write-GuestOsSetupMarker -Status failed -Detail ("fail: " + $msg) } catch {
         New-Item -ItemType Directory -Force -Path 'C:\ProgramData\GuestOS' | Out-Null
         ("fail: " + $msg) | Set-Content -Path 'C:\ProgramData\GuestOS\setup.failed' -Encoding ASCII
