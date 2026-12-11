@@ -220,3 +220,7 @@ body.app-body {
 .result-checks li { padding: 0.1rem 0; }
 .result-check-ok span:first-child { color: #198754; }
 .result-check-warn { color: #664d03; }
+
+/* Secondary help text tucked under a disclosure. */
+.form-details { margin-top: 0.25rem; }
+.form-details > summary { cursor: pointer; color: var(--bs-link-color, #0d6efd); width: fit-content; }
