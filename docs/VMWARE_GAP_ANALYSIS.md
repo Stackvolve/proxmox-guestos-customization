@@ -1,6 +1,6 @@
 # GuestOS vs VMware Guest Customization Spec — assessment
 
-**Audience:** operators and reviewers comparing Proxmox GuestOS customization to
+**Audience:** operators and reviewers comparing Stackvolve GuestOS customization to
 vSphere Guest Customization Specifications.
 
 **GuestOS baseline:** 2.8.9 (SYSTEM scheduled task `GuestOS-Setup`;

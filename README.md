@@ -1,4 +1,4 @@
-# Proxmox GuestOS Utility
+# Stackvolve GuestOS — guest OS customization for Proxmox VE
 
 [![Tests](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/tests.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/tests.yml)
 [![Security](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/security.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/security.yml)
@@ -6,7 +6,7 @@
 
 **Current release: [2.8.9](VERSION)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
 
-> **Not an official Proxmox product.** Lab-validated matrix (versions + editions):
+> **Not an official Proxmox product.** Stackvolve GuestOS is an independent community project, not affiliated with or endorsed by Proxmox Server Solutions GmbH. Lab-validated matrix (versions + editions):
 > [docs/VALIDATED_MATRIX.md](docs/VALIDATED_MATRIX.md) (Windows Server / Win11 + Linux
 > cloud-init). Other SKUs and feature combos welcome as community reports.
 > Support is community / GitHub issues only —
@@ -335,3 +335,7 @@ Operator notes:
 
 - **This repository (GuestOS app):** [MIT](LICENSE).
 - **Optional PDM UI/server fork** ([proxmox-datacenter-manager-guestos](https://github.com/RobertLukan/proxmox-datacenter-manager-guestos)): **AGPL-3** — see that repo’s `README.GUESTOS.md`.
+
+## Trademarks
+
+Proxmox® is a registered trademark of Proxmox Server Solutions GmbH. VMware® and vSphere® are trademarks of Broadcom Inc. and/or its subsidiaries. Windows® is a trademark of Microsoft Corporation. They are used here only to describe compatibility; Stackvolve GuestOS is not affiliated with or endorsed by any of these companies.

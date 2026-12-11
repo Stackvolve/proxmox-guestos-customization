@@ -113,7 +113,8 @@ def test_index_uses_base_layout_with_csrf_meta(client, monkeypatch):
     assert b'csrf-token' in resp.data
     assert b'js/csrf.js' in resp.data
     assert b'css/app.css' in resp.data
-    assert b'Proxmox GuestOS' in resp.data
+    assert b'Stackvolve GuestOS' in resp.data
+    assert b'Proxmox GuestOS' not in resp.data
     assert b'app-version' in resp.data
     assert b'v' + client.application.config['APP_VERSION'].encode() in resp.data
     assert b'Clone + Sysprep (customize)' in resp.data

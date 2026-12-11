@@ -148,7 +148,7 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.title=proxmox-guestos-customization
-            org.opencontainers.image.description=Proxmox GuestOS Sysprep customization sidecar
+            org.opencontainers.image.description=Stackvolve GuestOS - guest OS customization for Proxmox VE
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.tags.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
