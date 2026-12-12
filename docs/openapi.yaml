@@ -57,7 +57,7 @@ paths:
                         type: array
                         items:
                           type: string
-                        example: [idempotency_key, change_ref]
+                        example: [idempotency_key, change_ref, dry_run]
   /api/tasks:
     get:
       summary: List customization tasks
@@ -381,6 +381,7 @@ paths:
             A repeat with the same key returns the existing task with
             idempotent_replay=true instead of cloning again.
         - $ref: '#/components/parameters/ChangeRef'
+        - $ref: '#/components/parameters/DryRun'
       requestBody:
         required: true
         content:
@@ -571,6 +572,7 @@ paths:
             A repeat with the same key returns the existing task with
             idempotent_replay=true instead of cloning again.
         - $ref: '#/components/parameters/ChangeRef'
+        - $ref: '#/components/parameters/DryRun'
       requestBody:
         required: true
         content:
@@ -622,6 +624,9 @@ paths:
                   type: string
                   maxLength: 128
                   description: Optional change reference (X-Change-Ref header wins).
+                dry_run:
+                  type: boolean
+                  description: Check only; start nothing (same as ?dry_run=true).
               additionalProperties: true
       responses:
         '200':
@@ -650,6 +655,7 @@ paths:
           required: false
           description: Optional client idempotency key for replay-safe retries.
         - $ref: '#/components/parameters/ChangeRef'
+        - $ref: '#/components/parameters/DryRun'
       requestBody:
         required: true
         content:
@@ -688,7 +694,82 @@ components:
         Optional ticket or pull request that authorised this start (or
         change_ref in the body; the header wins). Stored on the job and
         returned by the API. See docs/CHANGE_CONTRACT.md.
+    DryRun:
+      in: query
+      name: dry_run
+      required: false
+      schema:
+        type: boolean
+        default: false
+      description: >
+        Run every check a real start runs, then stop: no job, batch, secret or
+        queue entry is created (or send dry_run=true in the body). The 200
+        answer is a DryRunResponse. See docs/CHANGE_CONTRACT.md.
   schemas:
+    DryRunResponse:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+          enum: [true]
+        would_start:
+          type: boolean
+          description: false when the idempotency key already started a job or batch
+        workflow:
+          type: string
+        hostname:
+          type: string
+        template_vmid:
+          type: integer
+        remote_id:
+          type: string
+        request_id:
+          type: string
+        change_ref:
+          type: string
+        options:
+          type: object
+          description: Secret-free summary of the job's choices, as the job will show it
+        family:
+          type: string
+          description: Windows family (Windows starts)
+        caps:
+          type: object
+          description: Resource cap family (Linux starts)
+        warnings:
+          type: array
+          items:
+            type: string
+        idempotent_replay:
+          type: boolean
+        task_id:
+          type: string
+          description: Existing job when idempotent_replay is true
+        batch_id:
+          type: string
+          description: Existing batch when idempotent_replay is true (bulk)
+        accepted_count:
+          type: integer
+          description: Bulk only
+        rejected_count:
+          type: integer
+          description: Bulk only
+        items:
+          type: array
+          description: Bulk only, one entry per item
+          items:
+            type: object
+            properties:
+              sequence_no:
+                type: integer
+              hostname:
+                type: string
+              would_start:
+                type: boolean
+              error:
+                type: string
+              options:
+                type: object
     StartResponse:
       type: object
       properties:
@@ -868,6 +949,11 @@ components:
             Optional change reference for single starts (the X-Change-Ref
             header wins). Refused inside bulk shared and items; bulk takes it
             at the top level.
+        dry_run:
+          type: boolean
+          description: >
+            Check only; start nothing (same as ?dry_run=true). Refused inside
+            bulk shared and items; bulk takes it at the top level.
         product_key:
           type: string
           description: >
@@ -948,6 +1034,9 @@ components:
           description: >
             Optional change reference for the whole batch (or X-Change-Ref).
             Every job in the batch gets it.
+        dry_run:
+          type: boolean
+          description: Check every item; start nothing (same as ?dry_run=true).
         shared:
           $ref: '#/components/schemas/SysprepStart'
         items:
