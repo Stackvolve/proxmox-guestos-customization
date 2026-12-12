@@ -61,7 +61,7 @@ removed or its signature changed. Adding a hook doesn't bump it.
 | Hook | Default | What it controls |
 |---|---|---|
 | `set_edition("community" \| "enterprise")` | `community` | Shown in the page footer and in `GET /api/version` (`edition`) |
-| `set_offline_join_provider(provider)` | Built-in Samba provider (`app/domain_odj.py`, turned on with `DOMAIN_JOIN_ODJ`) | Offline domain join. `provider.enabled()` decides whether the UI plans ODJ. `provider.provision(data, hostname)` returns the base64 provisioning blob, or `None` to fall back to `Add-Computer`. |
+| `set_offline_join_provider(provider)` | None: Community joins with `Add-Computer` (the Enterprise add-on provides Samba ODJ) | Offline domain join. `provider.enabled()` decides whether the UI plans ODJ. `provider.provision(data, hostname)` returns the base64 provisioning blob, or `None` to fall back to `Add-Computer`. |
 
 | `set_auth_backend(backend)` | `SinglePasswordBackend` (`app/auth.py`): one operator account, user id 1 | Sign-in for the web UI: `load_user`, `authenticate(form)`, `launch_user()` for PDM one-click launch, `must_change_password(user)`, `default_credentials_in_use()`, `change_password(...)`, `login_template` and `login_error`. See `AuthBackend` in `app/extensions.py`. |
 | `set_authorizer(fn)` | `allow_all` | `fn(principal, permission) -> bool` decides every permission check |

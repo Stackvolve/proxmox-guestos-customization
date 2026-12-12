@@ -68,15 +68,16 @@ def _load(eps):
     return load_extensions(flask_app, reg, entry_points=eps)
 
 
-def test_community_by_default_with_builtin_odj_provider(cfg):
+def test_community_by_default_without_odj_provider(cfg):
     reg = _load([])
     assert reg.edition == COMMUNITY
     assert reg.loaded == [] and reg.failed == []
-    assert reg.offline_join_provider.name == 'builtin-samba'
+    assert reg.offline_join_provider is None
+    assert reg.offline_join_enabled() is False
 
 
 def test_global_registry_is_loaded_at_startup():
-    assert registry.offline_join_provider is not None
+    assert registry.auth_backend is not None
     assert registry.edition in (COMMUNITY, ENTERPRISE)
 
 
@@ -104,7 +105,7 @@ def test_failing_extension_is_skipped_and_its_changes_undone(cfg):
 
     reg = _load([_EP('broken', register), _EP('import-error', ImportError('no module'))])
     assert reg.edition == COMMUNITY
-    assert reg.offline_join_provider.name == 'builtin-samba'
+    assert reg.offline_join_provider is None
     assert reg.loaded == []
     assert {f.name for f in reg.failed} == {'broken', 'import-error'}
     assert 'license missing' in next(f.error for f in reg.failed if f.name == 'broken')
@@ -168,15 +169,10 @@ def test_empty_blob_is_treated_as_none():
     assert reg.provision_offline_join({}, 'WIN-01') is None
 
 
-def test_builtin_provider_follows_domain_join_odj_setting(monkeypatch):
-    reg = _load([])
-    monkeypatch.setattr('app.domain_odj.provision_odj_blob', lambda data, host: f'blob-for-{host}')
-    with flask_app.app_context():
-        monkeypatch.setitem(flask_app.config, 'DOMAIN_JOIN_ODJ', True)
-        assert reg.offline_join_enabled() is True
-        monkeypatch.setitem(flask_app.config, 'DOMAIN_JOIN_ODJ', False)
-        assert reg.offline_join_enabled() is False
-    assert reg.provision_offline_join({}, 'WIN-02') == 'blob-for-WIN-02'
+def test_core_ships_no_odj_module():
+    import importlib.util
+
+    assert importlib.util.find_spec('app.domain_odj') is None
 
 
 # --- edition surfaced to clients ------------------------------------------------

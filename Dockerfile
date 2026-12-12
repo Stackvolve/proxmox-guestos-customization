@@ -5,15 +5,12 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# samba-common-bin provides /usr/bin/net, used for Offline Domain Join
-# provisioning (djoin.exe equivalent). Client tooling only; no daemons run.
 # `apt-get upgrade` applies every pending Debian security update at build time,
 # so the image does not inherit CVEs (OpenSSL, zstd, util-linux, zlib, ...) from
 # a python:3.12-slim snapshot that lags behind the Debian security archive.
 # Replaces the former hand-maintained list of packages to reinstall.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends samba-common-bin \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies first for better layer caching.

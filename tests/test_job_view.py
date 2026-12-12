@@ -205,16 +205,29 @@ def test_index_shows_template_family(client, monkeypatch):
     assert b'template_family_hint' in html
 
 
+class _EnabledOdj:
+    name = 'test-odj'
+
+    def enabled(self):
+        return True
+
+    def provision(self, data, hostname):
+        return None
+
+
 def test_sysprep_review_lists_next_steps_with_flags(client, app, monkeypatch):
+    from app.extensions import registry
+
     monkeypatch.setattr('app.routes.get_network_bridges', lambda: [{'iface': 'vmbr0'}])
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
-    app.config.update(DOMAIN_JOIN_ODJ=True, SYSPREP_APPX_GUARD=False, SYSPREP_READINESS='fixed')
+    monkeypatch.setattr(registry, '_offline_join', _EnabledOdj())
+    app.config.update(SYSPREP_APPX_GUARD=False, SYSPREP_READINESS='fixed')
     try:
         _login(client)
         token = _csrf_token(client.get('/').data)
         html = client.post('/sysprep_form', data={'template_vmid': '100', 'csrf_token': token}).data
     finally:
-        app.config.update(DOMAIN_JOIN_ODJ=False, SYSPREP_APPX_GUARD=True, SYSPREP_READINESS='probe')
+        app.config.update(SYSPREP_APPX_GUARD=True, SYSPREP_READINESS='probe')
     assert b'id="review-steps"' in html
     assert b'data-odj="true"' in html
     assert b'data-appx-guard="false"' in html
@@ -258,7 +271,6 @@ def test_workflow_page_join_row_tucks_notes_away(client, app):
 
     tid = '22222222-3333-4444-5555-666666666666'
     with app.app_context():
-        app.config['DOMAIN_JOIN_ODJ'] = False
         t = Task(id=tid, name='Sysprep Workflow', status='PROGRESS', progress=60,
                  message='Waiting', hostname='SMKW1',
                  options_json=options_to_json({'join_domain': True, 'domain_name': 'lab.test',
