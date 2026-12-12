@@ -9,8 +9,8 @@ AD during the `specialize` pass instead of late `Add-Computer` in `setup.ps1`.
 It failed with `0x52e` on every attempt, the element-order hypothesis was tested
 and disproven (run 4), and `TimeoutPeriodInMinutes` turned out to be ignored, so
 each attempt cost ~15 minutes of `specialize`. The specialize join is now done
-with Offline Domain Join instead, which carries no credentials and cannot
-produce a logon failure — see [OFFLINE_DOMAIN_JOIN.md](OFFLINE_DOMAIN_JOIN.md).
+with Offline Domain Join instead (Enterprise edition), which carries no
+credentials and cannot produce a logon failure.
 Late `Add-Computer` remains the fallback and joined successfully in all runs.
 
 The evidence below is kept because it rules out most of the usual suspects, and
@@ -175,9 +175,7 @@ requested hostname. That is expected mid-run, not a separate bug.
    revisits this.
 5. **Offline Domain Join — chosen.** Pre-create the computer account and pass an
    `AccountData` blob via `Provisioning`. No credentials in the guest, so it
-   cannot fail on logon, and it works for static-IP guests too. Samba 4.15+
-   provides `net offlinejoin provision`, so the blob can be generated from the
-   Linux control plane. See [OFFLINE_DOMAIN_JOIN.md](OFFLINE_DOMAIN_JOIN.md).
+   cannot fail on logon, and it works for static-IP guests too.
 6. **Run `Add-Computer` from a specialize `RunSynchronousCommand`** — would use
    the LDAP path that always works, but keeps the domain credential in the guest.
    Reasonable fallback if ODJ does not pan out in lab.

@@ -111,7 +111,6 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 | [docs/FAILURE_RUNBOOK.md](docs/FAILURE_RUNBOOK.md) | Failure triage + limit saturation |
 | [docs/VMWARE_GAP_ANALYSIS.md](docs/VMWARE_GAP_ANALYSIS.md) | Security + functionality assessment vs vSphere Customization Spec |
 | [docs/AD_VALIDATION.md](docs/AD_VALIDATION.md) | AD join layers, profiles, lab smoke notes |
-| [docs/OFFLINE_DOMAIN_JOIN.md](docs/OFFLINE_DOMAIN_JOIN.md) | Offline Domain Join design notes. ODJ is an **Enterprise** feature from 2.9.0; Community joins with `Add-Computer`. |
 | [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md) | MCP server + Agent Skill so Claude, Cursor and other agents can drive GuestOS (no passwords through the agent) |
 
 ### Docker Compose (recommended)
