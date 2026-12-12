@@ -303,6 +303,10 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
+To run the same checks as CI locally (tests, Bandit, pip-audit, gitleaks, Trivy),
+use `scripts/ci-local.sh`. See [docs/LOCAL_CI.md](docs/LOCAL_CI.md) for that, the
+pre-push hook and local releases.
+
 ## Trust & security
 
 **Not an official Proxmox product.** This is a community project. AI tools may

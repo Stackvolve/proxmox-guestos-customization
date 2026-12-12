@@ -32,3 +32,6 @@ dist/
 *.crt
 *.key
 openssl.cnf
+
+# Coverage data
+.coverage*
