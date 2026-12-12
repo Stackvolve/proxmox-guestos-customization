@@ -340,9 +340,17 @@ Operator notes:
 
 ## License
 
-- **This repository (GuestOS app):** [MIT](LICENSE).
+- **This repository (Stackvolve GuestOS Community):** [MIT](LICENSE), © 2025–2026 Stackvolve Systems Ltd.
+- **Third-party components** bundled in the repo and the container image, including
+  GPL-licensed Samba tools: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Optional PDM UI/server fork** ([proxmox-datacenter-manager-guestos](https://github.com/RobertLukan/proxmox-datacenter-manager-guestos)): **AGPL-3** — see that repo’s `README.GUESTOS.md`.
 
 ## Trademarks
+
+"Stackvolve" and "Stackvolve GuestOS", and the related names and logos, are
+trademarks of Stackvolve Systems Ltd. The MIT license covers the code only. It
+grants no rights to these names or logos. A modified version or fork that you
+distribute must use a different name, and must not suggest that Stackvolve
+Systems Ltd. made or endorses it.
 
 Proxmox® is a registered trademark of Proxmox Server Solutions GmbH. VMware® and vSphere® are trademarks of Broadcom Inc. and/or its subsidiaries. Windows® is a trademark of Microsoft Corporation. They are used here only to describe compatibility; Stackvolve GuestOS is not affiliated with or endorsed by any of these companies.
