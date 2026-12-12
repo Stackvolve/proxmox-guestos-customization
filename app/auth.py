@@ -19,7 +19,7 @@ from flask_login import current_user
 
 from app import app, db
 from app.api_auth import extract_api_token, wants_json
-from app.extensions import PERMISSIONS, Principal, registry
+from app.extensions import Principal, registry
 from app.models import User
 
 log = logging.getLogger(__name__)
@@ -131,14 +131,16 @@ def _inject_auth_helpers():
 def requires(permission):
     """Deny the view with 403 unless the caller holds ``permission``.
 
-    ``permission`` is a name from ``PERMISSIONS``, or a dict from HTTP method to
-    name for views that serve several methods, e.g. ``{'GET': 'spec.view',
-    'POST': 'spec.edit'}``. OPTIONS (CORS preflight) always passes.
+    ``permission`` is a name from ``PERMISSIONS`` (or one an add-on added with
+    ``registry.add_permission``), or a dict from HTTP method to name for views
+    that serve several methods, e.g. ``{'GET': 'spec.view', 'POST': 'spec.edit'}``.
+    OPTIONS (CORS preflight) always passes.
     """
     by_method = permission if isinstance(permission, dict) else {None: permission}
-    unknown = [p for p in by_method.values() if p not in PERMISSIONS]
+    unknown = [p for p in by_method.values() if not registry.is_permission(p)]
     if unknown:
-        raise ValueError(f'unknown permission(s) {unknown}; add them to PERMISSIONS')
+        raise ValueError(f'unknown permission(s) {unknown}; add them to PERMISSIONS '
+                         'or with registry.add_permission')
 
     def decorator(view):
         @wraps(view)

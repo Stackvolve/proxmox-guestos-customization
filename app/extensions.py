@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 from dataclasses import dataclass
 from importlib import metadata
@@ -41,6 +42,7 @@ ENTRY_POINT_GROUP = 'guestos.extensions'
 # add-ons (a hook removed or its signature changed); adding hooks does not.
 #   1: edition, offline join provider
 #   2: auth backend, authorizer and permissions
+#      (2.10.0 adds add_permission; additive, so still 2)
 EXTENSION_API = 2
 
 COMMUNITY = 'community'
@@ -49,6 +51,7 @@ EDITIONS = (COMMUNITY, ENTERPRISE)
 
 # Permissions the core checks with ``app.auth.requires``. An authorizer decides
 # who holds which. Community allows everything to every signed-in caller.
+# Add-ons add their own with ``registry.add_permission``.
 PERMISSIONS = {
     'template.view': 'List Proxmox templates and their disks',
     'preset.view': 'List domain profiles and admin secret names (never values)',
@@ -60,6 +63,9 @@ PERMISSIONS = {
     'domain.test': 'Test domain join credentials against AD',
     'metrics.view': 'Read job metrics',
 }
+
+# Add-on permission names: dotted lowercase, e.g. ``users.manage``.
+_PERMISSION_NAME = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$')
 
 log = logging.getLogger(__name__)
 
@@ -171,7 +177,7 @@ class Registry:
     # Fields an add-on can change; restored if its register() fails.
     _HOOK_FIELDS = (
         '_edition', '_offline_join', '_auth_backend', '_authorizer',
-        'template_folders', 'blueprints', 'nav_items',
+        'template_folders', 'blueprints', 'nav_items', 'permissions',
     )
 
     def __init__(self) -> None:
@@ -187,12 +193,18 @@ class Registry:
         self.template_folders: list[str] = []
         self.blueprints: list[Any] = []
         self.nav_items: list[NavItem] = []
+        # Permissions added by add-ons (name -> description), on top of PERMISSIONS.
+        self.permissions: dict[str, str] = {}
 
     def _snapshot(self) -> dict:
         snap = {}
         for field in self._HOOK_FIELDS:
             value = getattr(self, field)
-            snap[field] = list(value) if isinstance(value, list) else value
+            if isinstance(value, list):
+                value = list(value)
+            elif isinstance(value, dict):
+                value = dict(value)
+            snap[field] = value
         return snap
 
     def _restore(self, snapshot: dict) -> None:
@@ -269,10 +281,33 @@ class Registry:
             raise ValueError('authorizer must be callable')
         self._authorizer = authorizer
 
+    def add_permission(self, name: str, description: str) -> None:
+        """Add a permission for the add-on's own pages, e.g. ``users.manage``.
+
+        The authorizer decides who holds it, as for the core's PERMISSIONS. Call
+        it before importing modules that use the name in ``app.auth.requires``.
+        Core permissions cannot be redefined.
+        """
+        if not isinstance(name, str) or not _PERMISSION_NAME.match(name):
+            raise ValueError(f'invalid permission name {name!r}; use dotted lowercase, e.g. users.manage')
+        if name in PERMISSIONS:
+            raise ValueError(f'{name!r} is a core permission')
+        if not str(description or '').strip():
+            raise ValueError(f'permission {name!r} needs a description')
+        self.permissions[name] = str(description).strip()
+
+    def is_permission(self, name: str) -> bool:
+        """True for a core permission or one an add-on added."""
+        return name in PERMISSIONS or name in self.permissions
+
+    def all_permissions(self) -> dict[str, str]:
+        """Core and add-on permissions, name -> description."""
+        return {**PERMISSIONS, **self.permissions}
+
     def authorize(self, principal: Optional[Principal], permission: str) -> bool:
         """True when ``principal`` holds ``permission``. Fails closed: no caller,
         no authorizer, an unknown permission or an authorizer error all deny."""
-        if principal is None or permission not in PERMISSIONS:
+        if principal is None or not self.is_permission(permission):
             return False
         authorizer = self._authorizer
         if authorizer is None:
@@ -310,10 +345,10 @@ class Registry:
                      order: int = 100) -> None:
         """Add a link to the top navigation bar for signed-in users.
 
-        ``permission`` (from PERMISSIONS) hides the link from users without it.
-        Lower ``order`` comes first; the core links use 10-30.
+        ``permission`` (core or added with ``add_permission``) hides the link
+        from users without it. Lower ``order`` comes first; the core links use 10-30.
         """
-        if permission is not None and permission not in PERMISSIONS:
+        if permission is not None and not self.is_permission(permission):
             raise ValueError(f'unknown permission {permission!r}')
         self.nav_items.append(NavItem(label, endpoint, permission, order))
 

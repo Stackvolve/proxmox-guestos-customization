@@ -68,6 +68,7 @@ removed or its signature changed. Adding a hook doesn't bump it.
 | `add_template_folder(path)` | none | Folder searched for templates before the core's own. A file with a core template's name (for example `login.html`) replaces it. |
 | `add_blueprint(bp)` | none | A Flask blueprint with the add-on's pages, API routes and static files. It's registered only after `register` returns without error. |
 | `add_nav_item(label, endpoint, permission=None, order=100)` | none | A link in the top bar for signed-in users. With `permission`, it's shown only to users who hold it. The core links use order 10–30. An item whose endpoint doesn't exist is logged and left out. |
+| `add_permission(name, description)` | none | A permission for the add-on's own pages, for example `users.manage` (dotted lowercase; core names can't be redefined). Usable in `@requires`, `add_nav_item` and `can()`; the authorizer decides who holds it. Call it before importing modules that use the name in `@requires`. Since core 2.10.0. |
 
 The worker never lets a provider error fail a job. If `provision` raises or
 returns nothing, the join falls back to the credential-based `Add-Computer`
@@ -103,7 +104,8 @@ Before calling the view, the core asks the authorizer
 A denied page request gets HTTP 403. A denied API call gets JSON with
 `{"code": "forbidden", "permission": "<name>"}` and status 403. Checks fail
 closed: no caller, an unknown permission, an authorizer error, or any return
-value other than `True` all deny. CORS preflight (`OPTIONS`) isn't checked.
+value other than `True` all deny. An add-on adds its own permissions with
+`add_permission`. If the add-on fails to load, they are removed again. CORS preflight (`OPTIONS`) isn't checked.
 Signing in, signing out, changing your own password, `/api/health` and
 `/api/version` need no permission.
 
