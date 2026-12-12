@@ -417,7 +417,7 @@ def test_job_page_shows_host_and_status(client, cb, monkeypatch):
     token = re.search(rb'name="csrf_token"[^>]*value="([^"]+)"', client.get('/login').data).group(1).decode()
     client.post('/login', data={'password': 'changeme', 'csrf_token': token})
     html = client.get(f'/workflow/{task_id}').get_data(as_text=True)
-    assert 'gw.example.com' in html
+    assert '<code>gw.example.com</code>' in html
     assert 'abc123secret' not in html
 
 

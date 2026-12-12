@@ -232,6 +232,6 @@ def deliver_job_callback(self, task_id, delivery_id):
 
 if _allowed_entries() and len(_secret()) < MIN_SECRET_LENGTH:
     log.warning(
-        'CALLBACK_ALLOWED_HOSTS is set but CALLBACK_SECRET is missing or shorter than %d '
-        'characters: completion callbacks stay off.', MIN_SECRET_LENGTH,
+        'CALLBACK_ALLOWED_HOSTS is set but CALLBACK_SECRET is missing or too short '
+        '(32 characters minimum): completion callbacks stay off.'
     )
