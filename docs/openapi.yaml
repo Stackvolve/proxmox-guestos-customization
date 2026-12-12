@@ -32,6 +32,11 @@ paths:
                     type: string
                     example: '2.8.10'
                     description: GuestOS application version (VERSION file)
+                  edition:
+                    type: string
+                    enum: [community, enterprise]
+                    example: community
+                    description: Edition, set by installed add-ons (see docs/EXTENSIONS.md)
                   min_pdm_guestos:
                     type: string
                     example: '2.3.0'

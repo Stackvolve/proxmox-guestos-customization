@@ -137,6 +137,10 @@ LOGIN_LOCKOUT_SECONDS = _int_env('LOGIN_LOCKOUT_SECONDS', 300)
 # Leave empty when the reverse proxy serves GuestOS at the site root.
 GUESTOS_PATH_PREFIX = (os.environ.get('GUESTOS_PATH_PREFIX') or '').strip().rstrip('/')
 
+# Optional add-on packages (``guestos.extensions`` entry points, see app/extensions.py).
+# Unset or "all" loads every installed add-on, "none" loads none, or list names: "acme,other".
+GUESTOS_EXTENSIONS = (os.environ.get('GUESTOS_EXTENSIONS') or 'all').strip()
+
 # Comma-separated browser Origins allowed to call the machine API (PDM UI).
 # Empty (default) disables CORS — prefer the PDM server proxy.
 # Use * only for lab browsers that call GuestOS directly with an API token.

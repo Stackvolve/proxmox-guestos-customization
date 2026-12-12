@@ -89,9 +89,12 @@ def create_app():
 
     @app.context_processor
     def inject_app_version():
+        from app.extensions import registry
+
         return {
             'app_version': app.config.get('APP_VERSION', '0.0.0'),
             'app_build_time': app.config.get('APP_BUILD_TIME') or '',
+            'app_edition': registry.edition,
         }
 
     return app
@@ -106,6 +109,12 @@ app = create_app()
 # register against the configured objects above.
 from app import routes, celery_app  # noqa: E402,F401
 from app import catalog_api  # noqa: E402,F401
+
+# Optional add-ons (``guestos.extensions`` entry points) register last, so they
+# can build on the core routes and tasks. See app/extensions.py.
+from app.extensions import load_extensions  # noqa: E402
+
+load_extensions(app)
 from app.schema import ensure_task_schema  # noqa: E402
 
 with app.app_context():
