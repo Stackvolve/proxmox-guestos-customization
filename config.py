@@ -80,6 +80,20 @@ except json.JSONDecodeError:
     print("Warning: Could not decode DOMAIN_PROFILES_JSON. Using empty profiles.")
     DOMAIN_PROFILES = {}
 
+# Named local Administrator passwords held server-side, e.g.
+# {"lab-default": "..."}. API callers (agents, PDM) send ``admin_secret`` with
+# the *name*; the password never travels in the request. Specs may carry the
+# name too. See docs/AGENT_INTEGRATION.md.
+LOCAL_ADMIN_SECRETS_JSON = os.environ.get('LOCAL_ADMIN_SECRETS_JSON', '{}')
+try:
+    LOCAL_ADMIN_SECRETS = json.loads(LOCAL_ADMIN_SECRETS_JSON)
+    if not isinstance(LOCAL_ADMIN_SECRETS, dict):
+        print("Warning: LOCAL_ADMIN_SECRETS_JSON must be an object; ignoring.")
+        LOCAL_ADMIN_SECRETS = {}
+except json.JSONDecodeError:
+    print("Warning: Could not decode LOCAL_ADMIN_SECRETS_JSON. Using none.")
+    LOCAL_ADMIN_SECRETS = {}
+
 # Network Configuration
 PRIMARY_BRIDGE = os.environ.get('PRIMARY_BRIDGE', 'vmbr0')
 
