@@ -5,6 +5,9 @@ info:
   description: |
     Sysprep customize sidecar for Proxmox (template → clone → Sysprep → verify).
     Authenticate with `Authorization: Bearer <token>` or `X-Api-Token`.
+    When an installed add-on restricts permissions, a call the caller may not make
+    returns 403 with `{"error": "...", "code": "forbidden", "permission": "<name>"}`
+    (see docs/EXTENSIONS.md). The Community edition allows every authenticated call.
     App version is 2.8.10+; `min_pdm_guestos` remains 2.3.0 for PDM fork compatibility.
 servers:
   - url: https://guestos.example.com

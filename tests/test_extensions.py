@@ -5,10 +5,15 @@ from app import app as flask_app
 from app.extensions import (
     COMMUNITY,
     ENTERPRISE,
+    EXTENSION_API,
     Registry,
     load_extensions,
     registry,
 )
+
+# The fake add-ons below are defined in this module, so this is the API version
+# they declare (see app.extensions.check_api).
+GUESTOS_EXTENSION_API = EXTENSION_API
 
 
 class _Dist:
