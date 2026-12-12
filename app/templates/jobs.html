@@ -24,6 +24,7 @@
     <tr>
       <th>Started</th>
       <th>Batch</th>
+      <th>Change</th>
       <th>Hostname</th>
       <th>Remote</th>
       <th>Template</th>
@@ -46,6 +47,7 @@
           —
         {% endif %}
       </td>
+      <td>{% if t.change_ref %}<code>{{ t.change_ref }}</code>{% else %}—{% endif %}</td>
       <td>{{ t.hostname or '—' }}</td>
       <td>{{ t.remote_id or '—' }}</td>
       <td>{% if t.template_vmid %}{{ t.template_vmid }}{% else %}—{% endif %}</td>

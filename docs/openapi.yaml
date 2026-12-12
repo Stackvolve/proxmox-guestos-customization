@@ -44,6 +44,20 @@ paths:
                     type: string
                     example: '2.3.0'
                     description: Minimum GuestOS version the PDM fork expects
+                  change_contract:
+                    type: object
+                    description: >
+                      Parts of the change contract this server offers
+                      (docs/CHANGE_CONTRACT.md). features only grows within one version.
+                    properties:
+                      version:
+                        type: integer
+                        example: 1
+                      features:
+                        type: array
+                        items:
+                          type: string
+                        example: [idempotency_key, change_ref]
   /api/tasks:
     get:
       summary: List customization tasks
@@ -89,6 +103,11 @@ paths:
           schema:
             type: string
           description: Filter tasks by a batch id.
+        - in: query
+          name: change_ref
+          schema:
+            type: string
+          description: Filter tasks by the change reference they were started with.
       responses:
         '200':
           description: Paginated task list
@@ -263,6 +282,11 @@ paths:
           schema:
             type: string
         - in: query
+          name: change_ref
+          schema:
+            type: string
+          description: Filter batches by their change reference.
+        - in: query
           name: limit
           schema:
             type: integer
@@ -356,6 +380,7 @@ paths:
             Optional idempotency key (or request_id in the body; the header wins).
             A repeat with the same key returns the existing task with
             idempotent_replay=true instead of cloning again.
+        - $ref: '#/components/parameters/ChangeRef'
       requestBody:
         required: true
         content:
@@ -374,7 +399,7 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: request_id already used for a different workflow
+          description: request_id already used for a different workflow or a different change_ref
   /api/templates:
     get:
       summary: List Windows and Linux Proxmox templates GuestOS can customize
@@ -545,6 +570,7 @@ paths:
             Optional idempotency key (or request_id in the body; the header wins).
             A repeat with the same key returns the existing task with
             idempotent_replay=true instead of cloning again.
+        - $ref: '#/components/parameters/ChangeRef'
       requestBody:
         required: true
         content:
@@ -592,6 +618,10 @@ paths:
                   type: string
                   maxLength: 64
                   description: Optional idempotency key (Idempotency-Key header wins).
+                change_ref:
+                  type: string
+                  maxLength: 128
+                  description: Optional change reference (X-Change-Ref header wins).
               additionalProperties: true
       responses:
         '200':
@@ -605,7 +635,7 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: request_id already used for a different workflow
+          description: request_id already used for a different workflow or a different change_ref
   /start_sysprep_bulk_workflow:
     post:
       summary: Start clone + Sysprep workflow for many desktops
@@ -619,6 +649,7 @@ paths:
             type: string
           required: false
           description: Optional client idempotency key for replay-safe retries.
+        - $ref: '#/components/parameters/ChangeRef'
       requestBody:
         required: true
         content:
@@ -632,6 +663,8 @@ paths:
           description: Validation or admission error
         '401':
           description: Unauthorized
+        '409':
+          description: request_id already used with a different change_ref
 components:
   securitySchemes:
     bearerAuth:
@@ -641,6 +674,20 @@ components:
       type: apiKey
       in: header
       name: X-Api-Token
+  parameters:
+    ChangeRef:
+      in: header
+      name: X-Change-Ref
+      required: false
+      schema:
+        type: string
+        maxLength: 128
+        pattern: '^[A-Za-z0-9][A-Za-z0-9._:/#-]*$'
+      example: CHG0031234
+      description: >
+        Optional ticket or pull request that authorised this start (or
+        change_ref in the body; the header wins). Stored on the job and
+        returned by the API. See docs/CHANGE_CONTRACT.md.
   schemas:
     StartResponse:
       type: object
@@ -651,6 +698,9 @@ components:
         request_id:
           type: string
           description: Present when the caller sent a request_id / Idempotency-Key
+        change_ref:
+          type: string
+          description: Present when the job has a change reference (X-Change-Ref / change_ref)
         idempotent_replay:
           type: boolean
           description: true when the key already started this task; nothing new was cloned
@@ -810,6 +860,14 @@ components:
             Optional idempotency key for single starts (the Idempotency-Key
             header wins). Ignored inside bulk shared; bulk uses its top-level
             request_id.
+        change_ref:
+          type: string
+          maxLength: 128
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/#-]*$'
+          description: >
+            Optional change reference for single starts (the X-Change-Ref
+            header wins). Refused inside bulk shared and items; bulk takes it
+            at the top level.
         product_key:
           type: string
           description: >
@@ -883,6 +941,13 @@ components:
         request_id:
           type: string
           description: Optional idempotency key (or provide Idempotency-Key header).
+        change_ref:
+          type: string
+          maxLength: 128
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/#-]*$'
+          description: >
+            Optional change reference for the whole batch (or X-Change-Ref).
+            Every job in the batch gets it.
         shared:
           $ref: '#/components/schemas/SysprepStart'
         items:

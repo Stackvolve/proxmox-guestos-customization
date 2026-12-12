@@ -45,6 +45,9 @@
   <div class="card-body">
     <h2 class="h6">Job</h2>
     <dl class="row mb-0 small">
+{% if task.change_ref %}
+      <dt class="col-sm-3">Change</dt><dd class="col-sm-9"><code>{{ task.change_ref }}</code></dd>
+      {% endif %}
       <dt class="col-sm-3">Template</dt><dd class="col-sm-9">{{ task.template_vmid or '—' }}</dd>
       <dt class="col-sm-3">Result VM</dt><dd class="col-sm-9" id="job-result-vm">{{ task.result_vmid or '—' }}</dd>
       <dt class="col-sm-3">Options</dt>

@@ -107,6 +107,7 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 | [docs/TLS_PRODUCTION.md](docs/TLS_PRODUCTION.md) | Trusted TLS / `PROXMOX_VERIFY_SSL` |
 | [docs/PDM_INTEGRATION.md](docs/PDM_INTEGRATION.md) | Machine API + PDM + lab notes |
 | [docs/openapi.yaml](docs/openapi.yaml) | Start / bulk / limits API schema |
+| [docs/CHANGE_CONTRACT.md](docs/CHANGE_CONTRACT.md) | Run GuestOS from a change process: idempotency key and `change_ref` (ticket or PR) on every job |
 | [docs/FAILURE_RUNBOOK.md](docs/FAILURE_RUNBOOK.md) | Failure triage + limit saturation |
 | [docs/VMWARE_GAP_ANALYSIS.md](docs/VMWARE_GAP_ANALYSIS.md) | Security + functionality assessment vs vSphere Customization Spec |
 | [docs/AD_VALIDATION.md](docs/AD_VALIDATION.md) | AD join layers, profiles, lab smoke notes |
