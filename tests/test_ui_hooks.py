@@ -159,3 +159,59 @@ def test_registry_ui_defaults():
     reg = Registry()
     assert reg.template_folders == [] and reg.blueprints == [] and reg.nav_items == []
     assert reg.offline_join_available() is False
+
+
+# --- add-on permissions ------------------------------------------------------------------
+
+def test_addon_permission_gates_menu_item_and_authorizer(addon, client):
+    seen = []
+
+    def register(reg, app):
+        reg.add_permission('acme.manage', 'Manage Acme things')
+        reg.set_authorizer(lambda principal, perm: seen.append(perm) or perm != 'acme.manage')
+        reg.add_nav_item('Acme admin', 'jobs_page', permission='acme.manage')
+
+    reg = addon(register)
+    assert reg.loaded, reg.failed
+    assert reg.is_permission('acme.manage')
+    assert reg.all_permissions()['acme.manage'] == 'Manage Acme things'
+    _login(client)
+    page = client.get('/jobs').data
+    assert b'Acme admin' not in page and 'acme.manage' in seen
+
+
+def test_addon_permission_works_with_requires(addon):
+    addon(lambda reg, app: reg.add_permission('acme.view', 'See Acme'))
+    view = requires('acme.view')(lambda: 'ok')
+    assert view.required_permission == {None: 'acme.view'}
+
+
+@pytest.mark.parametrize('name', ['task.start', 'nodots', 'Bad.Name', 'acme.', '', None])
+def test_add_permission_rejects_bad_or_core_names(name):
+    with pytest.raises(ValueError):
+        Registry().add_permission(name, 'x')
+
+
+def test_add_permission_needs_description():
+    with pytest.raises(ValueError):
+        Registry().add_permission('acme.view', '  ')
+
+
+def test_failed_addon_permission_is_removed(addon):
+    def register(reg, app):
+        reg.add_permission('acme.manage', 'Manage Acme')
+        raise RuntimeError('license expired')
+
+    reg = addon(register)
+    assert reg.failed and not reg.is_permission('acme.manage')
+    assert reg.permissions == {}
+
+
+def test_unknown_permission_is_denied_even_by_allow_all():
+    from app.extensions import Principal, allow_all
+
+    reg = Registry()
+    reg.set_authorizer(allow_all)
+    assert reg.authorize(Principal('user', user=object()), 'acme.manage') is False
+    reg.add_permission('acme.manage', 'Manage Acme')
+    assert reg.authorize(Principal('user', user=object()), 'acme.manage') is True

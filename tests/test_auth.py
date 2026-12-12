@@ -63,7 +63,7 @@ def test_every_protected_route_declares_a_known_permission():
         if not declared:
             missing.append(rule.rule)
             continue
-        assert set(declared.values()) <= set(PERMISSIONS), rule.rule
+        assert all(registry.is_permission(p) for p in declared.values()), rule.rule
     assert missing == [], f'routes without @requires: {missing}'
 
 
