@@ -322,27 +322,12 @@ registry = Registry()
 
 
 # --- built-ins -----------------------------------------------------------------------
-
-class _BuiltinOfflineJoin:
-    """Samba ``net offlinejoin`` provider shipped in the core (``app.domain_odj``)."""
-
-    name = 'builtin-samba'
-
-    def enabled(self) -> bool:
-        from app.domain_odj import odj_enabled
-
-        return odj_enabled()
-
-    def provision(self, data: dict, hostname: str) -> Optional[str]:
-        from app.domain_odj import provision_odj_blob
-
-        return provision_odj_blob(data, hostname)
-
+# Community ships no offline join provider: domain joins use Add-Computer.
+# Offline Domain Join is provided by the Enterprise add-on.
 
 def _register_builtins(reg: Registry) -> None:
     from app.auth import SinglePasswordBackend
 
-    reg.set_offline_join_provider(_BuiltinOfflineJoin())
     reg.set_auth_backend(SinglePasswordBackend())
     reg.set_authorizer(allow_all)
 

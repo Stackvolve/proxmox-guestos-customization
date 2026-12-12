@@ -97,7 +97,7 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 | [docs/FAILURE_RUNBOOK.md](docs/FAILURE_RUNBOOK.md) | Failure triage + limit saturation |
 | [docs/VMWARE_GAP_ANALYSIS.md](docs/VMWARE_GAP_ANALYSIS.md) | Security + functionality assessment vs vSphere Customization Spec |
 | [docs/AD_VALIDATION.md](docs/AD_VALIDATION.md) | AD join layers, profiles, lab smoke notes |
-| [docs/OFFLINE_DOMAIN_JOIN.md](docs/OFFLINE_DOMAIN_JOIN.md) | Optional Offline Domain Join (`DOMAIN_JOIN_ODJ`, off by default) |
+| [docs/OFFLINE_DOMAIN_JOIN.md](docs/OFFLINE_DOMAIN_JOIN.md) | Offline Domain Join design notes. ODJ is an **Enterprise** feature from 2.9.0; Community joins with `Add-Computer`. |
 | [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md) | MCP server + Agent Skill so Claude, Cursor and other agents can drive GuestOS (no passwords through the agent) |
 
 ### Docker Compose (recommended)
@@ -248,8 +248,6 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `DOMAIN_JOIN_CRED_PROBE` | `true` | Pre-Sysprep in-clone QGA LDAP/ADSI credential check |
 | `DOMAIN_JOIN_CRED_PROBE_WAIT_SECONDS` | `90` | Max wait for guest IP during cred probe |
 | `DOMAIN_JOIN_VALIDATE_OU` | `true` | Admit refuses `CN=Computers`, other non-OU DNs, and a blank Target OU whose domain default is still that container. Lab-only: `false` to let those through |
-| `DOMAIN_JOIN_ODJ` | `false` | Provision the computer account here and join during Sysprep specialize ([docs](docs/OFFLINE_DOMAIN_JOIN.md)); falls back to `Add-Computer` |
-| `DOMAIN_JOIN_ODJ_TIMEOUT_SECONDS` | `60` | Max wait for `net offlinejoin provision` |
 | `GUESTOS_PATH_PREFIX` | empty | Subpath mount (e.g. `/guestos`); leave empty at site root |
 | `DATABASE_URL` | `sqlite:///site.db` | SQLAlchemy URL |
 | `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | local Redis | Compose overrides to the `redis` service |
@@ -341,8 +339,8 @@ Operator notes:
 ## License
 
 - **This repository (Stackvolve GuestOS Community):** [MIT](LICENSE), © 2025–2026 Stackvolve Systems Ltd.
-- **Third-party components** bundled in the repo and the container image, including
-  GPL-licensed Samba tools: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Third-party components** bundled in the repo and the container image: see
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Optional PDM UI/server fork** ([proxmox-datacenter-manager-guestos](https://github.com/RobertLukan/proxmox-datacenter-manager-guestos)): **AGPL-3** — see that repo’s `README.GUESTOS.md`.
 
 ## Trademarks

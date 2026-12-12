@@ -204,7 +204,7 @@ def join_summary_view(options: dict | None, planned_method: str | None = None) -
     ``lines`` stay visible (domain + join path, and a misconfigured OU, which
     breaks the join). ``notes`` are advisory (blank OU, GuestOS-host DC probe)
     and render under "More details". ``planned_method`` is the server's join
-    path (from ``DOMAIN_JOIN_ODJ``), shown until the worker records the real one.
+    path (ODJ when an offline join provider is enabled), shown until the worker records the real one.
     ``join_summary_lines`` keeps the full flat list for the API.
     """
     o = options or {}

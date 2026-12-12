@@ -126,8 +126,9 @@ Jobs history stores `domain_username` (and profile/domain) but never
 log so operators can diagnose without using the join account. See
 [FAILURE_RUNBOOK.md](FAILURE_RUNBOOK.md).
 
-Joining during **specialize** uses **Offline Domain Join** (`DOMAIN_JOIN_ODJ`,
-default off): the GuestOS host provisions the computer account with Samba's
+In the **Enterprise** edition (from 2.9.0), joining during **specialize** uses
+**Offline Domain Join** (`DOMAIN_JOIN_ODJ`, default off). The Community edition
+always uses late `Add-Computer`. With ODJ, the GuestOS host provisions the computer account with Samba's
 `net offlinejoin provision` and ships the blob as
 `Microsoft-Windows-UnattendedJoin/Identification/Provisioning/AccountData`, so
 no credentials go into the answer file and the guest needs no DC contact to

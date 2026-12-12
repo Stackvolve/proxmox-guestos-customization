@@ -136,7 +136,18 @@ def test_core_links_follow_permissions(client, monkeypatch):
 def test_odj_wording_needs_a_provider(client, monkeypatch, provider, mentions_odj):
     monkeypatch.setattr('app.routes.get_network_bridges', lambda: [{'iface': 'vmbr0'}])
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
-    if not provider:
+    if provider:
+        class _Odj:
+            name = 'test-odj'
+
+            def enabled(self):
+                return False
+
+            def provision(self, data, hostname):
+                return None
+
+        monkeypatch.setattr(registry, '_offline_join', _Odj())
+    else:
         monkeypatch.setattr(registry, '_offline_join', None)
     _login(client)
     token = _csrf(client.get('/specs').data)

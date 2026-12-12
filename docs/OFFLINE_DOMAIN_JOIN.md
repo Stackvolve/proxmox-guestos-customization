@@ -1,5 +1,11 @@
 # Offline Domain Join (ODJ)
 
+> **Edition:** from 2.9.0, ODJ is part of **Stackvolve GuestOS Enterprise**. The
+> provider lives in the Enterprise add-on, and the Community edition joins with
+> late `Add-Computer`. Community 2.8.x and earlier still include the original
+> implementation under MIT. This page keeps the design and lab notes. Paths
+> below such as `app/domain_odj.py` refer to that earlier code.
+
 Design, implementation and lab notes for joining AD during Sysprep `specialize` using a
 pre-provisioned computer account blob instead of domain credentials in the
 answer file.

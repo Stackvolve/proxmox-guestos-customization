@@ -34,13 +34,13 @@ image, run `docker run --rm --entrypoint pip <image> list`.
 
 ## Debian packages in the container image
 
-The image is based on the official `python:3.12-slim` image (Debian). On top of
-it, it installs `samba-common-bin`, which provides the `net` tool used for
-offline domain join, and that package's dependencies.
+The image is based on the official `python:3.12-slim` image (Debian), with
+Debian security updates applied at build time. It installs no further Debian
+packages.
 
-These include programs and libraries under the **GPL** and **LGPL**, among
-them Samba (GPL-3.0-or-later), GnuTLS, OpenLDAP and MIT Kerberos. GuestOS runs
-Samba's `net` as a separate program and does not link to it. Each Debian
+The base system includes programs and libraries under the **GPL** and
+**LGPL** (for example bash, coreutils and the GNU C library). GuestOS doesn't
+link to or modify them. Each Debian
 package's copyright and license text is in the image under
 `/usr/share/doc/<package>/copyright`. The full license texts are under
 `/usr/share/common-licenses/`.
