@@ -146,6 +146,14 @@ GUESTOS_EXTENSIONS = (os.environ.get('GUESTOS_EXTENSIONS') or 'all').strip()
 # Use * only for lab browsers that call GuestOS directly with an API token.
 GUESTOS_CORS_ORIGINS = (os.environ.get('GUESTOS_CORS_ORIGINS') or '').strip()
 
+# Signed completion callbacks (docs/CHANGE_CONTRACT.md). Off unless both
+# CALLBACK_ALLOWED_HOSTS (comma-separated host or host:port, *.example.com for
+# subdomains) and CALLBACK_SECRET (32+ characters) are set.
+CALLBACK_ALLOWED_HOSTS = (os.environ.get('CALLBACK_ALLOWED_HOSTS') or '').strip()
+CALLBACK_SECRET = (os.environ.get('CALLBACK_SECRET') or '').strip()
+CALLBACK_ALLOW_HTTP = _env_bool('CALLBACK_ALLOW_HTTP', False)
+CALLBACK_VERIFY_SSL = _env_bool('CALLBACK_VERIFY_SSL', True)
+
 # Shared HMAC secret for PDM → GuestOS one-click launch URLs (short-lived).
 # Must match launch-secret in PDM /etc/proxmox-datacenter-manager/guestos.cfg.
 GUESTOS_LAUNCH_SECRET = (os.environ.get('GUESTOS_LAUNCH_SECRET') or '').strip()

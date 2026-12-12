@@ -247,6 +247,7 @@ Minimum production-oriented settings:
 | `GUESTOS_CORS_ORIGINS` | Empty (default) disables CORS; set PDM origin(s) or `*` only for lab direct browser calls |
 | `DOMAIN_PROFILES_JSON` | Real AD profiles if you join domains (no placeholders) |
 | `PVE_REMOTES_JSON` | Optional named remotes for multi-cluster / PDM `remote_id` |
+| `CALLBACK_ALLOWED_HOSTS` / `CALLBACK_SECRET` | Optional. Turn on signed completion callbacks: allowed callback hosts (`host`, `host:port`, `*.example.com`), plus an HMAC secret of 32+ characters. See [CHANGE_CONTRACT.md](CHANGE_CONTRACT.md#completion-callback) |
 
 ### 2.3 TLS certificates
 
