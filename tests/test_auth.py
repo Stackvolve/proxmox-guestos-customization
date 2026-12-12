@@ -93,9 +93,8 @@ def test_denied_page_is_403(client, deny):
     assert client.get('/jobs').status_code == 403
     deny.granted.add('task.view')
     assert client.get('/jobs').status_code == 200
-    principal, permission = deny.seen[-1]
+    principal = next(p for p, perm in deny.seen if perm == 'task.view')
     assert principal.kind == 'user' and principal.user.get_id() == '1'
-    assert permission == 'task.view'
 
 
 def test_denied_api_call_is_json_403(client, deny):

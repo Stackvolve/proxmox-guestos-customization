@@ -29,6 +29,7 @@ before failing is undone. GuestOS keeps running as the Community edition.
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from dataclasses import dataclass
 from importlib import metadata
@@ -141,6 +142,16 @@ def allow_all(principal: Principal, permission: str) -> bool:
 
 
 @dataclass(frozen=True)
+class NavItem:
+    """A link in the top navigation bar, shown to signed-in users holding ``permission``."""
+
+    label: str
+    endpoint: str
+    permission: Optional[str] = None
+    order: int = 100
+
+
+@dataclass(frozen=True)
 class LoadedExtension:
     name: str
     version: Optional[str]
@@ -158,7 +169,10 @@ class Registry:
     """What the core asks of installed add-ons. One instance: ``registry``."""
 
     # Fields an add-on can change; restored if its register() fails.
-    _HOOK_FIELDS = ('_edition', '_offline_join', '_auth_backend', '_authorizer')
+    _HOOK_FIELDS = (
+        '_edition', '_offline_join', '_auth_backend', '_authorizer',
+        'template_folders', 'blueprints', 'nav_items',
+    )
 
     def __init__(self) -> None:
         self.reset()
@@ -170,9 +184,16 @@ class Registry:
         self._offline_join: Optional[OfflineJoinProvider] = None
         self._auth_backend: Optional[AuthBackend] = None
         self._authorizer: Optional[Authorizer] = None
+        self.template_folders: list[str] = []
+        self.blueprints: list[Any] = []
+        self.nav_items: list[NavItem] = []
 
     def _snapshot(self) -> dict:
-        return {f: getattr(self, f) for f in self._HOOK_FIELDS}
+        snap = {}
+        for field in self._HOOK_FIELDS:
+            value = getattr(self, field)
+            snap[field] = list(value) if isinstance(value, list) else value
+        return snap
 
     def _restore(self, snapshot: dict) -> None:
         for field, value in snapshot.items():
@@ -199,6 +220,10 @@ class Registry:
         The last call wins, so an add-on can replace the built-in provider.
         """
         self._offline_join = provider
+
+    def offline_join_available(self) -> bool:
+        """True when any offline join provider is installed (enabled or not)."""
+        return self._offline_join is not None
 
     def offline_join_enabled(self) -> bool:
         """True when a provider is installed and turned on in its configuration."""
@@ -257,6 +282,40 @@ class Registry:
         except Exception:  # noqa: BLE001 - deny on error, never crash the request
             log.exception('authorizer failed for %s; denying', permission)
             return False
+
+
+    # --- UI: templates, pages, menu ---------------------------------------------------
+    def add_template_folder(self, path: str) -> None:
+        """Search ``path`` for templates before the core's own.
+
+        A template with the same name as a core one (e.g. ``login.html``)
+        replaces it. Folders added later are searched first.
+        """
+        path = os.path.abspath(str(path))
+        if not os.path.isdir(path):
+            raise ValueError(f'template folder {path!r} does not exist')
+        if path not in self.template_folders:
+            self.template_folders.insert(0, path)
+
+    def add_blueprint(self, blueprint: Any) -> None:
+        """Register a Flask blueprint (pages, API routes, static files).
+
+        It is registered with the app only once the add-on's ``register`` has
+        returned without error. Protect its views with ``@login_required`` and
+        ``app.auth.requires`` like the core routes.
+        """
+        self.blueprints.append(blueprint)
+
+    def add_nav_item(self, label: str, endpoint: str, permission: Optional[str] = None,
+                     order: int = 100) -> None:
+        """Add a link to the top navigation bar for signed-in users.
+
+        ``permission`` (from PERMISSIONS) hides the link from users without it.
+        Lower ``order`` comes first; the core links use 10-30.
+        """
+        if permission is not None and permission not in PERMISSIONS:
+            raise ValueError(f'unknown permission {permission!r}')
+        self.nav_items.append(NavItem(label, endpoint, permission, order))
 
 
 registry = Registry()
@@ -370,6 +429,41 @@ def load_extensions(
         reg.loaded.append(LoadedExtension(ep.name, version))
         log.info('extension %s %s: loaded', ep.name, version or '')
 
+    _apply_ui(app, reg)
     if reg.loaded or reg.failed:
         log.info('GuestOS edition: %s', reg.edition)
     return reg
+
+
+def _apply_ui(app: Any, reg: Registry) -> None:
+    """Wire add-on template folders, blueprints and menu items into the Flask app."""
+    from jinja2 import ChoiceLoader, FileSystemLoader
+
+    # Keep the core loader once, so reloading does not stack loaders.
+    core_loader = getattr(app, '_guestos_core_loader', None)
+    if core_loader is None:
+        core_loader = app.jinja_env.loader
+        app._guestos_core_loader = core_loader
+    if reg.template_folders:
+        app.jinja_env.loader = ChoiceLoader(
+            [FileSystemLoader(p) for p in reg.template_folders] + [core_loader]
+        )
+    else:
+        app.jinja_env.loader = core_loader
+
+    for bp in reg.blueprints:
+        if bp.name in app.blueprints:
+            continue
+        try:
+            app.register_blueprint(bp)
+        except Exception:  # noqa: BLE001 - a bad blueprint must not stop the app
+            log.exception('extension blueprint %s: could not be registered', bp.name)
+
+    valid = []
+    for item in reg.nav_items:
+        if item.endpoint in app.view_functions:
+            valid.append(item)
+        else:
+            log.error('extension menu item %r: unknown endpoint %r; not shown',
+                      item.label, item.endpoint)
+    reg.nav_items = sorted(valid, key=lambda i: (i.order, i.label))

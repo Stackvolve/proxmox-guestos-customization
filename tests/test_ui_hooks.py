@@ -1,0 +1,150 @@
+"""Add-on UI hooks: template folders, blueprints and menu items."""
+import re
+
+import pytest
+from flask import Blueprint
+from flask_login import login_required
+
+from app import app as flask_app
+from app.auth import requires
+from app.extensions import EXTENSION_API, Registry, load_extensions, registry
+
+# Fake add-ons in this module declare this API version (see check_api).
+GUESTOS_EXTENSION_API = EXTENSION_API
+
+# One blueprint for the whole module: Flask keeps a registered blueprint for good.
+acme = Blueprint('acme_ui_test', __name__, url_prefix='/acme-ui-test')
+
+
+@acme.route('/users')
+@login_required
+@requires('task.start')
+def users():
+    return 'acme users page'
+
+
+class _EP:
+    def __init__(self, name, register):
+        self.name = name
+        self._register = register
+        self.dist = None
+
+    def load(self):
+        return self._register
+
+
+def _csrf(html):
+    m = (re.search(rb'name="csrf_token" value="([^"]+)"', html)
+         or re.search(rb'name="csrf-token" content="([^"]+)"', html))
+    return m.group(1).decode()
+
+
+def _login(client):
+    token = _csrf(client.get('/login').data)
+    client.post('/login', data={'password': 'changeme', 'csrf_token': token})
+
+
+@pytest.fixture()
+def addon(monkeypatch):
+    """Load fake add-ons into the real app; restore the plain core afterwards."""
+    monkeypatch.setitem(flask_app.config, 'GUESTOS_EXTENSIONS', 'all')
+    # Earlier tests already served requests; Flask then refuses new blueprints.
+    monkeypatch.setattr(flask_app, '_got_first_request', False)
+
+    def load(*registers):
+        eps = [_EP(f'addon{i}', r) for i, r in enumerate(registers)]
+        return load_extensions(flask_app, registry, entry_points=eps)
+
+    yield load
+    load_extensions(flask_app, registry, entry_points=[])
+
+
+def test_template_folder_overrides_core_template(addon, client, tmp_path):
+    (tmp_path / 'login.html').write_text('ACME SIGN-IN {{ app_version }}')
+    addon(lambda reg, app: reg.add_template_folder(tmp_path))
+    assert b'ACME SIGN-IN' in client.get('/login').data
+
+
+def test_core_templates_return_after_reload(addon, client, tmp_path):
+    (tmp_path / 'login.html').write_text('ACME SIGN-IN')
+    addon(lambda reg, app: reg.add_template_folder(tmp_path))
+    addon()
+    assert b'ACME SIGN-IN' not in client.get('/login').data
+
+
+def test_missing_template_folder_fails_the_addon(addon, tmp_path):
+    reg = addon(lambda reg, app: reg.add_template_folder(tmp_path / 'nope'))
+    assert reg.loaded == [] and reg.failed and reg.template_folders == []
+
+
+def test_blueprint_and_menu_item(addon, client, monkeypatch):
+    def register(reg, app):
+        reg.add_blueprint(acme)
+        reg.add_nav_item('Users', 'acme_ui_test.users', permission='task.start', order=5)
+
+    addon(register)
+    _login(client)
+    assert client.get('/acme-ui-test/users').data == b'acme users page'
+    html = client.get('/jobs').data
+    assert b'href="/acme-ui-test/users">Users</a>' in html
+
+    # Without the permission, the link disappears and the page is refused.
+    granted = {'task.view'}
+    monkeypatch.setattr(registry, '_authorizer', lambda p, perm: perm in granted)
+    html = client.get('/jobs').data
+    assert b'>Users</a>' not in html
+    assert client.get('/acme-ui-test/users').status_code == 403
+
+
+def test_menu_hidden_when_signed_out(addon, client):
+    addon(lambda reg, app: reg.add_nav_item('Jobs again', 'jobs_page'))
+    assert b'Jobs again' not in client.get('/login').data
+
+
+def test_menu_item_with_unknown_endpoint_is_dropped(addon):
+    reg = addon(lambda reg, app: reg.add_nav_item('Ghost', 'acme.nothing_here'))
+    assert reg.loaded and reg.nav_items == []
+
+
+def test_menu_item_with_unknown_permission_fails_the_addon(addon):
+    reg = addon(lambda reg, app: reg.add_nav_item('X', 'jobs_page', permission='root'))
+    assert reg.loaded == [] and reg.failed
+
+
+def test_failed_addon_leaves_no_ui_behind(addon, tmp_path):
+    def register(reg, app):
+        reg.add_template_folder(tmp_path)
+        reg.add_nav_item('Users', 'jobs_page')
+        reg.add_blueprint(Blueprint('never_registered', __name__))
+        raise RuntimeError('license expired')
+
+    reg = addon(register)
+    assert reg.template_folders == [] and reg.nav_items == [] and reg.blueprints == []
+    assert 'never_registered' not in flask_app.blueprints
+
+
+def test_core_links_follow_permissions(client, monkeypatch):
+    _login(client)
+    html = client.get('/jobs').data
+    assert b'>Jobs</a>' in html and b'>Specs</a>' in html
+    monkeypatch.setattr(registry, '_authorizer', lambda p, perm: perm == 'task.view')
+    html = client.get('/jobs').data
+    assert b'>Jobs</a>' in html and b'>Specs</a>' not in html
+
+
+@pytest.mark.parametrize('provider, mentions_odj', [(True, True), (False, False)])
+def test_odj_wording_needs_a_provider(client, monkeypatch, provider, mentions_odj):
+    monkeypatch.setattr('app.routes.get_network_bridges', lambda: [{'iface': 'vmbr0'}])
+    monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    if not provider:
+        monkeypatch.setattr(registry, '_offline_join', None)
+    _login(client)
+    token = _csrf(client.get('/specs').data)
+    html = client.post('/sysprep_form', data={'template_vmid': '100', 'csrf_token': token}).data
+    assert (b'Offline Domain' in html) is mentions_odj
+
+
+def test_registry_ui_defaults():
+    reg = Registry()
+    assert reg.template_folders == [] and reg.blueprints == [] and reg.nav_items == []
+    assert reg.offline_join_available() is False
