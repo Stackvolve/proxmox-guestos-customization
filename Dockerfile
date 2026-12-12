@@ -35,7 +35,10 @@ RUN pip install --no-cache-dir --upgrade 'pip>=26.1.2' \
 assert m.version('setuptools') >= '84.1.0', m.version('setuptools'); \
 assert m.version('msgpack') >= '1.2.3', m.version('msgpack'); \
 print('setuptools', m.version('setuptools'), 'msgpack', m.version('msgpack'))" \
-    && pip check
+    && pip check \
+    # Load the Celery Redis broker and result backend the way a start does.
+    # A module missing from requirements.txt fails the build here, not at runtime.
+    && python -c "import kombu.transport.redis, celery.backends.redis"
 
 # Copy the application code.
 COPY . .
