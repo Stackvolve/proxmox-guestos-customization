@@ -57,7 +57,7 @@ paths:
                         type: array
                         items:
                           type: string
-                        example: [idempotency_key, change_ref, dry_run]
+                        example: [idempotency_key, change_ref, dry_run, completion_callback]
   /api/tasks:
     get:
       summary: List customization tasks
@@ -627,6 +627,10 @@ paths:
                 dry_run:
                   type: boolean
                   description: Check only; start nothing (same as ?dry_run=true).
+                callback_url:
+                  type: string
+                  format: uri
+                  description: Signed completion callback URL (see SysprepStart.callback_url).
               additionalProperties: true
       responses:
         '200':
@@ -736,6 +740,9 @@ components:
         caps:
           type: object
           description: Resource cap family (Linux starts)
+        callback_host:
+          type: string
+          description: Host of the accepted callback_url (never the full URL)
         warnings:
           type: array
           items:
@@ -954,6 +961,15 @@ components:
           description: >
             Check only; start nothing (same as ?dry_run=true). Refused inside
             bulk shared and items; bulk takes it at the top level.
+        callback_url:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: >
+            Optional https URL that receives a signed job.finished POST when the
+            job ends. The host must be in CALLBACK_ALLOWED_HOSTS. Never returned
+            by the API. Refused inside bulk shared and items. See
+            docs/CHANGE_CONTRACT.md#completion-callback.
         product_key:
           type: string
           description: >
@@ -1037,6 +1053,11 @@ components:
         dry_run:
           type: boolean
           description: Check every item; start nothing (same as ?dry_run=true).
+        callback_url:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: Signed completion callback for every job in the batch.
         shared:
           $ref: '#/components/schemas/SysprepStart'
         items:

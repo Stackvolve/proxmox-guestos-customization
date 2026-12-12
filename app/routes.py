@@ -319,6 +319,33 @@ def _change_ref_from_request(data):
     return change_ref, None
 
 
+def _callback_url_from_request(data):
+    """Pop and check the optional ``callback_url`` (app/callbacks.py).
+
+    Returns ``(url_or_None, error_response_or_None)``.
+    """
+    from app.callbacks import CallbackError, validate_callback_url
+
+    raw = data.pop('callback_url', None) if isinstance(data, dict) else None
+    if raw in (None, ''):
+        return None, None
+    try:
+        return validate_callback_url(raw), None
+    except CallbackError as e:
+        msg = str(e)
+        return None, _json_field_error(msg, callback_url=msg)
+
+
+def _change_contract():
+    """``change_contract`` for /api/version: completion_callback only when configured."""
+    from app.callbacks import callbacks_enabled
+
+    features = list(CHANGE_CONTRACT['features'])
+    if callbacks_enabled():
+        features.append('completion_callback')
+    return {'version': CHANGE_CONTRACT['version'], 'features': features}
+
+
 def _dry_run_requested(data):
     """Pop ``dry_run`` from the body; ``?dry_run=true`` in the URL also counts."""
     body_value = data.pop('dry_run', None) if isinstance(data, dict) else None
@@ -349,6 +376,14 @@ def _dry_run_response(workflow, data, request_id, change_ref, warnings=None, **e
         resp['warnings'] = list(warnings)
     resp.update({k: v for k, v in extra.items() if v is not None})
     return jsonify(resp)
+
+
+def _callback_host(url):
+    if not url:
+        return None
+    from app.callbacks import callback_host
+
+    return callback_host(url)
 
 
 def _error_text(err):
@@ -743,7 +778,7 @@ def api_version():
         'edition': extensions.edition,
         'build_time': app.config.get('APP_BUILD_TIME') or None,
         'min_pdm_guestos': '2.3.0',
-        'change_contract': CHANGE_CONTRACT,
+        'change_contract': _change_contract(),
     })
 
 
@@ -1018,6 +1053,9 @@ def start_sysprep_workflow():
     if err:
         return err
     dry_run = _dry_run_requested(data)
+    callback_url, err = _callback_url_from_request(data)
+    if err:
+        return err
     replay = _single_start_replay(request_id, 'Sysprep Workflow', change_ref, dry_run)
     if replay:
         return replay
@@ -1086,6 +1124,7 @@ def start_sysprep_workflow():
     if dry_run:
         return _dry_run_response(
             'Sysprep Workflow', data, request_id, change_ref, warnings, family=family,
+            callback_host=_callback_host(callback_url),
         )
 
     task_id = str(uuid.uuid4())
@@ -1102,6 +1141,7 @@ def start_sysprep_workflow():
         remote_id=(data.get('remote_id') or None),
         request_id=request_id,
         change_ref=change_ref,
+        callback_url=callback_url,
         submitter=_request_submitter(),
         options_json=options_to_json(data),
     )
@@ -1146,6 +1186,9 @@ def start_appliance_workflow():
     if err:
         return err
     dry_run = _dry_run_requested(data)
+    callback_url, err = _callback_url_from_request(data)
+    if err:
+        return err
     data['os_family'] = 'appliance'
     ok, err = resolve_pve_remote(data, _json_field_error)
     if not ok:
@@ -1179,7 +1222,10 @@ def start_appliance_workflow():
 
     data.pop('_pve', None)
     if dry_run:
-        return _dry_run_response('Appliance Workflow', data, None, change_ref, warnings)
+        return _dry_run_response(
+            'Appliance Workflow', data, None, change_ref, warnings,
+            callback_host=_callback_host(callback_url),
+        )
     task_id = str(uuid.uuid4())
     hostname = data.get('hostname')
     task = Task(
@@ -1191,6 +1237,7 @@ def start_appliance_workflow():
         template_vmid=int(data['template_vmid']) if str(data.get('template_vmid', '')).isdigit() else None,
         remote_id=(data.get('remote_id') or None),
         change_ref=change_ref,
+        callback_url=callback_url,
         submitter=_request_submitter(),
         options_json=options_to_json(data),
     )
@@ -1220,6 +1267,9 @@ def start_linux_cloudinit_workflow():
     if err:
         return err
     dry_run = _dry_run_requested(data)
+    callback_url, err = _callback_url_from_request(data)
+    if err:
+        return err
     replay = _single_start_replay(request_id, 'Linux Cloud-Init Workflow', change_ref, dry_run)
     if replay:
         return replay
@@ -1265,6 +1315,7 @@ def start_linux_cloudinit_workflow():
         return _dry_run_response(
             'Linux Cloud-Init Workflow', data, request_id, change_ref, warnings,
             caps={'family': caps.get('family')} if caps else None,
+            callback_host=_callback_host(callback_url),
         )
 
     task_id = str(uuid.uuid4())
@@ -1281,6 +1332,7 @@ def start_linux_cloudinit_workflow():
         remote_id=(data.get('remote_id') or None),
         request_id=request_id,
         change_ref=change_ref,
+        callback_url=callback_url,
         submitter=_request_submitter(),
         options_json=options_to_json(data),
     )
@@ -1366,14 +1418,21 @@ def start_sysprep_bulk_workflow():
     items = payload.get('items') or []
     if not isinstance(items, list) or not items:
         return _json_field_error('items is required and must be a non-empty array.', items='Required.')
-    for key, where in (('change_ref', 'or in X-Change-Ref'), ('dry_run', 'or as ?dry_run=true')):
+    for key, where in (
+        ('change_ref', 'or in X-Change-Ref'),
+        ('dry_run', 'or as ?dry_run=true'),
+        ('callback_url', ''),
+    ):
         if key in shared or any(isinstance(i, dict) and key in i for i in items):
-            msg = f'{key} applies to the whole batch: send it at the top level {where}.'
+            msg = f'{key} applies to the whole batch: send it at the top level {where}'.rstrip() + '.'
             return _json_field_error(msg, **{key: msg})
     change_ref, err = _change_ref_from_request(payload)
     if err:
         return err
     dry_run = _dry_run_requested(payload)
+    callback_url, err = _callback_url_from_request(payload)
+    if err:
+        return err
     # Apply Customization Spec to shared defaults (request values still win).
     ok, err = resolve_spec_from_request(shared)
     if not ok:
@@ -1517,6 +1576,8 @@ def start_sysprep_bulk_workflow():
         }
         if supplied_request_id:
             resp['request_id'] = request_id
+        if callback_url:
+            resp['callback_host'] = _callback_host(callback_url)
         if warnings:
             resp['warnings'] = warnings
         return jsonify(resp), 200
@@ -1560,6 +1621,7 @@ def start_sysprep_bulk_workflow():
             batch_id=batch_id,
             request_id=request_id,
             change_ref=change_ref,
+            callback_url=callback_url,
             sequence_no=idx,
             submitter=batch.submitted_by,
             options_json=options_to_json(data),
