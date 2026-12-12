@@ -210,9 +210,10 @@
                 <details class="form-details">
                     <summary>More details</summary>
                     With <strong>Use Domain Profile Credentials</strong> checked, the
-                    credential test, LDAP lookups and Offline Domain Join (ODJ, off by
-                    default) use the profile's DNS instead of this field, so join
-                    passwords never go to a resolver typed in here.
+                    credential test{% if odj_available %}, LDAP lookups and Offline Domain
+                    Join (ODJ, off by default){% else %} and LDAP lookups{% endif %} use the
+                    profile's DNS instead of this field, so join passwords never go to a
+                    resolver typed in here.
                 </details>
             </div>
             <div class="invalid-feedback"></div>

@@ -19,8 +19,11 @@
             <div class="d-flex gap-2 align-items-center ms-auto">
                 <span class="app-version" title="Application version{% if app_build_time %} · image built {{ app_build_time }}{% endif %}">v{{ app_version }}{% if app_edition == 'enterprise' %} · Enterprise{% endif %}{% if app_build_time %} · {{ app_build_time }}{% endif %}</span>
                 {% if current_user.is_authenticated %}
-                <a class="btn btn-sm btn-link text-decoration-none" href="{{ url_for('jobs_page') }}">Jobs</a>
-                <a class="btn btn-sm btn-link text-decoration-none" href="{{ url_for('specs_page') }}">Specs</a>
+                {% if can('task.view') %}<a class="btn btn-sm btn-link text-decoration-none" href="{{ url_for('jobs_page') }}">Jobs</a>{% endif %}
+                {% if can('spec.view') %}<a class="btn btn-sm btn-link text-decoration-none" href="{{ url_for('specs_page') }}">Specs</a>{% endif %}
+                {% for item in nav_items() %}
+                <a class="btn btn-sm btn-link text-decoration-none" href="{{ url_for(item.endpoint) }}">{{ item.label }}</a>
+                {% endfor %}
                 <a class="btn btn-sm btn-link text-decoration-none" href="{{ url_for('change_password') }}">Change Password</a>
                 <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('logout') }}">Logout</a>
                 {% endif %}

@@ -17,7 +17,7 @@ from typing import Any, Optional
 from flask import abort, g, jsonify, request
 from flask_login import current_user
 
-from app import db
+from app import app, db
 from app.api_auth import extract_api_token, wants_json
 from app.extensions import PERMISSIONS, Principal, registry
 from app.models import User
@@ -109,6 +109,23 @@ def current_principal() -> Optional[Principal]:
 def can(permission: str) -> bool:
     """True when the current caller holds ``permission`` (for templates and views)."""
     return registry.authorize(current_principal(), permission)
+
+
+def visible_nav_items():
+    """Add-on menu items the current user may see (none when signed out)."""
+    if not current_user.is_authenticated:
+        return []
+    return [item for item in registry.nav_items
+            if item.permission is None or can(item.permission)]
+
+
+@app.context_processor
+def _inject_auth_helpers():
+    return {
+        'can': can,
+        'nav_items': visible_nav_items,
+        'odj_available': registry.offline_join_available(),
+    }
 
 
 def requires(permission):

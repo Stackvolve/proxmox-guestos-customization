@@ -46,7 +46,7 @@ removed or its signature changed. Adding a hook doesn't bump it.
 | Version | Hooks |
 |---|---|
 | 1 | Edition, offline join provider |
-| 2 | Auth backend, authorizer and permissions |
+| 2 | Auth backend, authorizer and permissions. Template folders, blueprints and menu items were added later without a bump. |
 
 ## Choosing which add-ons load
 
@@ -65,6 +65,9 @@ removed or its signature changed. Adding a hook doesn't bump it.
 
 | `set_auth_backend(backend)` | `SinglePasswordBackend` (`app/auth.py`): one operator account, user id 1 | Sign-in for the web UI: `load_user`, `authenticate(form)`, `launch_user()` for PDM one-click launch, `must_change_password(user)`, `default_credentials_in_use()`, `change_password(...)`, `login_template` and `login_error`. See `AuthBackend` in `app/extensions.py`. |
 | `set_authorizer(fn)` | `allow_all` | `fn(principal, permission) -> bool` decides every permission check |
+| `add_template_folder(path)` | none | Folder searched for templates before the core's own. A file with a core template's name (for example `login.html`) replaces it. |
+| `add_blueprint(bp)` | none | A Flask blueprint with the add-on's pages, API routes and static files. It's registered only after `register` returns without error. |
+| `add_nav_item(label, endpoint, permission=None, order=100)` | none | A link in the top bar for signed-in users. With `permission`, it's shown only to users who hold it. The core links use order 10–30. An item whose endpoint doesn't exist is logged and left out. |
 
 The worker never lets a provider error fail a job. If `provision` raises or
 returns nothing, the join falls back to the credential-based `Add-Computer`
@@ -104,4 +107,35 @@ value other than `True` all deny. CORS preflight (`OPTIONS`) isn't checked.
 Signing in, signing out, changing your own password, `/api/health` and
 `/api/version` need no permission.
 
-Hooks for pages and templates will be added in a later release.
+## Pages and templates
+
+An add-on's views follow the same rules as the core routes:
+
+```python
+from flask import Blueprint, render_template
+from flask_login import login_required
+from app.auth import requires
+
+bp = Blueprint("acme", __name__, url_prefix="/acme", template_folder="templates")
+
+@bp.route("/users")
+@login_required
+@requires("task.start")
+def users():
+    return render_template("acme/users.html")   # can extend "base.html"
+
+def register(registry, app):
+    registry.add_blueprint(bp)
+    registry.add_nav_item("Users", "acme.users", permission="task.start")
+```
+
+Every template can use these:
+- `can("permission")`: true when the current caller holds that permission.
+- `nav_items()`: the add-on links the user is allowed to see.
+- `odj_available`: true when an offline join provider is installed.
+
+The core uses `can()` to hide the Jobs and Specs links from users who lack
+`task.view` or `spec.view`.
+
+To add Celery tasks, an add-on imports `from app import celery` and defines them
+as normal. Every worker loads the add-on at startup.
