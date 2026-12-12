@@ -48,6 +48,10 @@ class Task(db.Model):
     request_id = db.Column(db.String(64), nullable=True, index=True)
     # Ticket or pull request that authorised this job (docs/CHANGE_CONTRACT.md).
     change_ref = db.Column(db.String(128), nullable=True, index=True)
+    # Signed completion callback (app/callbacks.py). The URL is never returned
+    # by the API: it may carry a token. Status: pending, delivered or failed.
+    callback_url = db.Column(db.String(2048), nullable=True)
+    callback_status = db.Column(db.String(16), nullable=True)
     sequence_no = db.Column(db.Integer, nullable=True)
     submitter = db.Column(db.String(128), nullable=True)
     error_code = db.Column(db.String(64), nullable=True)
@@ -86,6 +90,18 @@ class Task(db.Model):
         planned = 'odj' if extensions.offline_join_enabled() else 'add-computer'
         return join_summary_view(self.options(), planned_method=planned)
 
+    def callback_view(self):
+        """Host and delivery status of the completion callback, never the URL."""
+        if not self.callback_url:
+            return None
+        from urllib.parse import urlsplit
+
+        try:
+            host = urlsplit(self.callback_url).hostname
+        except ValueError:
+            host = None
+        return {'host': host, 'status': self.callback_status or 'waiting'}
+
     def to_dict(self, include_log=False):
         payload = {
             'id': self.id,
@@ -106,6 +122,7 @@ class Task(db.Model):
             'batch_id': self.batch_id,
             'request_id': self.request_id,
             'change_ref': self.change_ref,
+            'callback': self.callback_view(),
             'sequence_no': self.sequence_no,
             'submitter': self.submitter,
             'error_code': self.error_code,

@@ -48,6 +48,10 @@
 {% if task.change_ref %}
       <dt class="col-sm-3">Change</dt><dd class="col-sm-9"><code>{{ task.change_ref }}</code></dd>
       {% endif %}
+      {% set cb = task.callback_view() %}
+      {% if cb %}
+      <dt class="col-sm-3">Callback</dt><dd class="col-sm-9"><code>{{ cb.host }}</code> <span class="text-muted">{{ cb.status }}</span></dd>
+      {% endif %}
       <dt class="col-sm-3">Template</dt><dd class="col-sm-9">{{ task.template_vmid or '—' }}</dd>
       <dt class="col-sm-3">Result VM</dt><dd class="col-sm-9" id="job-result-vm">{{ task.result_vmid or '—' }}</dd>
       <dt class="col-sm-3">Options</dt>

@@ -107,7 +107,7 @@ app = create_app()
 # Routes and Celery tasks are imported after the app exists so their
 # ``@app.route`` / ``@celery.task`` / ``@login_manager.user_loader`` decorators
 # register against the configured objects above.
-from app import routes, celery_app  # noqa: E402,F401
+from app import routes, celery_app, callbacks  # noqa: E402,F401
 from app import catalog_api  # noqa: E402,F401
 
 # Optional add-ons (``guestos.extensions`` entry points) register last, so they

@@ -14,6 +14,8 @@ _TASK_EXTRA_COLUMNS = (
     ('batch_id', 'VARCHAR(36)'),
     ('request_id', 'VARCHAR(64)'),
     ('change_ref', 'VARCHAR(128)'),
+    ('callback_url', 'VARCHAR(2048)'),
+    ('callback_status', 'VARCHAR(16)'),
     ('sequence_no', 'INTEGER'),
     ('submitter', 'VARCHAR(128)'),
     ('error_code', 'VARCHAR(64)'),
