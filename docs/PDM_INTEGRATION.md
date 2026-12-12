@@ -31,7 +31,7 @@ GUESTOS_LAUNCH_SECRET=must-match-pdm-guestos-cfg
 
 ```bash
 ./deploy/caddy/gen-selfsigned.sh "$GUESTOS_TLS_HOST"
-export GUESTOS_VERSION=2.10.0   # pin a release; or omit for :latest
+export GUESTOS_VERSION=2.11.0   # pin a release; or omit for :latest
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 # Dev / unreleased tree instead:

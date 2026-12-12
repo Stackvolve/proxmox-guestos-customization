@@ -4,8 +4,16 @@
 [![Security](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/security.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/security.yml)
 [![CodeQL](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/codeql.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/codeql.yml)
 
-**Current release: [2.10.0](VERSION)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
+**Current release: [2.11.0](VERSION)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
 
+> **New in 2.11.0 — change contract for automation.** Starts accept a
+> change reference (`X-Change-Ref`) that is stored on each job, a dry run
+> (`?dry_run=true`) that runs every check without starting anything, and an
+> optional signed callback when a job finishes. Callbacks are off until
+> `CALLBACK_ALLOWED_HOSTS` and `CALLBACK_SECRET` are set
+> ([docs/CHANGE_CONTRACT.md](docs/CHANGE_CONTRACT.md)). The database gains
+> new columns automatically on upgrade. Dependencies updated (SQLAlchemy 2.1).
+>
 > **New in 2.10.0 — add-on permissions.** Add-ons can define their own
 > permissions with `registry.add_permission` ([docs/EXTENSIONS.md](docs/EXTENSIONS.md)).
 > The Enterprise edition uses this for user accounts and roles. No change for
@@ -125,7 +133,7 @@ cp .env.example .env
 # Compose HTTPS: GUESTOS_TLS_HOST, BEHIND_REVERSE_PROXY=True; set PRIMARY_BRIDGE to your PVE bridge.
 chmod +x deploy/caddy/gen-selfsigned.sh
 ./deploy/caddy/gen-selfsigned.sh "$GUESTOS_TLS_HOST"   # lab self-signed; use real certs in prod
-export GUESTOS_VERSION=2.10.0   # pin a release; or omit for :latest
+export GUESTOS_VERSION=2.11.0   # pin a release; or omit for :latest
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 curl -fsS "https://${GUESTOS_TLS_HOST}/api/version"
@@ -189,7 +197,7 @@ when pulling.
 ```bash
 # Connected machine (force amd64 even on Apple Silicon / ARM builders)
 PLATFORM=linux/amd64
-VER=2.10.0
+VER=2.11.0
 docker pull --platform "$PLATFORM" "ghcr.io/stackvolve/proxmox-guestos-customization:${VER}"
 docker pull --platform "$PLATFORM" redis:7-alpine
 # optional if using Compose Caddy:
