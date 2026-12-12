@@ -16,7 +16,7 @@ from app.proxmox import (
     inventory_vm_disks,
 )
 from app.celery_app import sysprep_workflow_task, linux_cloudinit_workflow_task, appliance_workflow_task
-from app.models import Task, User, BatchRequest, CustomizationSpec
+from app.models import Task, BatchRequest, CustomizationSpec
 from app.task_progress import append_task_log
 from app.specs import resolve_spec_from_request, sanitize_spec_payload
 from app.windows_identity import (
@@ -48,6 +48,7 @@ from app.admin_secrets import resolve_admin_password
 from app.validators import ValidationError
 from app.util import public_error_text
 from app.extensions import registry as extensions
+from app.auth import requires
 from flask_login import login_user, logout_user, login_required, current_user
 import uuid
 import logging
@@ -335,15 +336,14 @@ def _single_start_replay(request_id, task_name):
 
 @login_manager.user_loader
 def load_user(user_id):
-    return User.query.get(int(user_id))
-
-DEFAULT_UI_PASSWORD = 'changeme'
+    return extensions.auth_backend.load_user(user_id)
 
 
-def _user_has_default_password(user=None):
-    """True when the operator UI password is still the shipped default."""
-    u = user if user is not None else User.query.get(1)
-    return bool(u and u.check_password(DEFAULT_UI_PASSWORD))
+def _must_change_password(user):
+    """True when ``user`` must change the shipped default password first."""
+    if app.config.get('TESTING'):
+        return False
+    return extensions.auth_backend.must_change_password(user)
 
 
 @app.before_request
@@ -368,7 +368,7 @@ def _gate_default_ui_password():
         'login',
     }:
         return None
-    if not _user_has_default_password(current_user):
+    if not _must_change_password(current_user):
         return None
     if (
         request.path.startswith('/api/')
@@ -385,8 +385,9 @@ def _gate_default_ui_password():
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
+    backend = extensions.auth_backend
     if current_user.is_authenticated:
-        if _user_has_default_password(current_user) and not app.config.get('TESTING'):
+        if _must_change_password(current_user):
             return redirect(url_for('change_password'))
         return redirect(url_for('index'))
     if request.method == 'POST':
@@ -399,20 +400,20 @@ def login():
                 f'Too many failed login attempts. Try again in {minutes} minute'
                 f'{"s" if minutes != 1 else ""}.'
             )
-            resp = make_response(render_template('login.html'), 429)
+            resp = make_response(render_template(backend.login_template), 429)
             resp.headers['Retry-After'] = str(wait)
             return resp
-        user = User.query.get(1)  # Assuming user with id 1 exists
-        if user and user.check_password(request.form.get('password') or ''):
+        user = backend.authenticate(request.form)
+        if user is not None:
             login_throttle.reset(client)
             login_user(user)
-            if _user_has_default_password(user) and not app.config.get('TESTING'):
+            if _must_change_password(user):
                 flash('Change the default password before using GuestOS.', 'warning')
                 return redirect(url_for('change_password'))
             return redirect(url_for('index'))
         login_throttle.record_failure(client)
-        flash('Invalid password')
-    return render_template('login.html')
+        flash(getattr(backend, 'login_error', 'Invalid password'))
+    return render_template(backend.login_template)
 
 
 @app.route('/launch')
@@ -433,12 +434,12 @@ def launch_from_pdm():
         flash(err)
         return redirect(url_for('login'))
 
-    user = User.query.get(1)
+    user = extensions.auth_backend.launch_user()
     if not user:
         flash('GuestOS has no operator user configured.')
         return redirect(url_for('login'))
     login_user(user)
-    if _user_has_default_password(user) and not app.config.get('TESTING'):
+    if _must_change_password(user):
         flash('Change the default password before using GuestOS.', 'warning')
         return redirect(url_for('change_password'))
 
@@ -460,26 +461,22 @@ def logout():
 @login_required
 def change_password():
     if request.method == 'POST':
-        current_password = request.form.get('current_password', '')
-        new_password = request.form.get('new_password', '')
-        confirm_password = request.form.get('confirm_password', '')
-        if not current_user.check_password(current_password):
-            flash('Current password is incorrect.')
-        elif len(new_password) < 8:
-            flash('New password must be at least 8 characters long.')
-        elif new_password == DEFAULT_UI_PASSWORD:
-            flash('Choose a password other than the shipped default.')
-        elif new_password != confirm_password:
-            flash('New passwords do not match.')
+        error = extensions.auth_backend.change_password(
+            current_user,
+            request.form.get('current_password', ''),
+            request.form.get('new_password', ''),
+            request.form.get('confirm_password', ''),
+        )
+        if error:
+            flash(error)
         else:
-            current_user.set_password(new_password)
-            db.session.commit()
             flash('Password changed successfully.')
             return redirect(url_for('index'))
     return render_template('change_password.html')
 
 @app.route('/')
 @login_required
+@requires('template.view')
 def index():
     templates = get_template_vms()
     linux_templates = get_linux_template_vms()
@@ -517,6 +514,7 @@ def _reject_non_linux_template(template_vmid):
 
 @app.route('/select', methods=['POST'])
 @login_required
+@requires('task.start')
 def select_template():
     template_vmid = request.form.get('template_vmid')
     rejected = _reject_non_sysprep_template(template_vmid)
@@ -527,6 +525,7 @@ def select_template():
 
 @app.route('/select_linux', methods=['POST'])
 @login_required
+@requires('task.start')
 def select_linux_template():
     template_vmid = request.form.get('template_vmid')
     rejected = _reject_non_linux_template(template_vmid)
@@ -536,6 +535,7 @@ def select_linux_template():
 
 @app.route('/task_status/<task_id>')
 @login_or_api_token_required
+@requires('task.view')
 def task_status(task_id):
     task = Task.query.get(task_id)
     if task:
@@ -604,7 +604,7 @@ def api_health():
     if request_has_valid_api_token() or current_user.is_authenticated:
         try:
             checks['default_password'] = (
-                'true' if _user_has_default_password() else 'false'
+                'true' if extensions.auth_backend.default_credentials_in_use() else 'false'
             )
         except Exception:  # noqa: BLE001
             checks['default_password'] = 'unknown'
@@ -661,6 +661,7 @@ def api_version():
 
 @app.route('/api/tasks', methods=['GET', 'OPTIONS'])
 @login_or_api_token_required
+@requires('task.view')
 def api_list_tasks():
     """List customization jobs for PDM / operators (newest first)."""
     if request.method == 'OPTIONS':
@@ -699,6 +700,7 @@ def api_list_tasks():
 
 @app.route('/api/tasks/<task_id>', methods=['GET', 'OPTIONS'])
 @login_or_api_token_required
+@requires('task.view')
 def api_get_task(task_id):
     if request.method == 'OPTIONS':
         return ('', 204)
@@ -710,6 +712,7 @@ def api_get_task(task_id):
 
 @app.route('/jobs')
 @login_required
+@requires('task.view')
 def jobs_page():
     """Simple GuestOS job history page (same ledger as the PDM tab)."""
     from app.task_janitor import sweep_job_ledger
@@ -725,6 +728,7 @@ def jobs_page():
 
 @app.route('/api/metrics')
 @login_or_api_token_required
+@requires('metrics.view')
 def api_metrics():
     from app.task_janitor import sweep_job_ledger
     sweep = sweep_job_ledger()
@@ -767,6 +771,7 @@ def api_metrics():
 
 @app.route('/api/provision_limits', methods=['GET', 'OPTIONS'])
 @login_or_api_token_required
+@requires('task.view')
 def api_provision_limits():
     """Return resource ceilings, remaining daily/batch quota, and storage status."""
     if request.method == 'OPTIONS':
@@ -807,6 +812,7 @@ def api_provision_limits():
 
 @app.route('/api/templates/<int:vmid>/disks', methods=['GET', 'OPTIONS'])
 @login_or_api_token_required
+@requires('template.view')
 def api_template_disks(vmid):
     """Inventory bus disks on a template for the Configure disks planner."""
     if request.method == 'OPTIONS':
@@ -846,12 +852,14 @@ def api_template_disks(vmid):
 
 @app.route('/workflow/<task_id>')
 @login_required
+@requires('task.view')
 def workflow(task_id):
     task = Task.query.get(task_id)
     return render_template('workflow.html', task_id=task_id, task=task)
 
 @app.route('/sysprep_form', methods=['GET', 'POST'])
 @login_required
+@requires('task.start')
 def sysprep_form():
     """Golden-image path: Windows template → clone → Sysprep (VMware-style)."""
     if request.method == 'GET':
@@ -888,6 +896,7 @@ def sysprep_form():
 
 @app.route('/linux_form', methods=['GET', 'POST'])
 @login_required
+@requires('task.start')
 def linux_form():
     """Linux golden-image path: template → clone → Proxmox cloud-init."""
     if request.method == 'GET':
@@ -911,6 +920,7 @@ def linux_form():
 @csrf.exempt
 @login_or_api_token_required
 @with_session_csrf
+@requires('task.start')
 def start_sysprep_workflow():
     data = request.json or {}
     request_id, err = _single_start_request_id(data)
@@ -1028,6 +1038,7 @@ def start_sysprep_workflow():
 @csrf.exempt
 @login_or_api_token_required
 @with_session_csrf
+@requires('task.start')
 def start_appliance_workflow():
     """Clone an OPNsense template onto an untagged WAN NIC and an untagged LAN NIC."""
     data = request.json or {}
@@ -1089,6 +1100,7 @@ def start_appliance_workflow():
 @csrf.exempt
 @login_or_api_token_required
 @with_session_csrf
+@requires('task.start')
 def start_linux_cloudinit_workflow():
     """Clone a Linux template and customize via Proxmox cloud-init + QGA verify."""
     data = request.json or {}
@@ -1185,6 +1197,7 @@ def start_linux_cloudinit_workflow():
 @csrf.exempt
 @login_or_api_token_required
 @with_session_csrf
+@requires('task.start')
 def start_sysprep_bulk_workflow():
     payload = request.json or {}
     shared = dict(payload.get('shared') or {})
@@ -1430,6 +1443,7 @@ def start_sysprep_bulk_workflow():
 
 @app.route('/api/batches', methods=['GET', 'OPTIONS'])
 @login_or_api_token_required
+@requires('task.view')
 def api_list_batches():
     if request.method == 'OPTIONS':
         return ('', 204)
@@ -1461,6 +1475,7 @@ def api_list_batches():
 
 @app.route('/api/batches/<batch_id>', methods=['GET', 'OPTIONS'])
 @login_or_api_token_required
+@requires('task.view')
 def api_get_batch(batch_id):
     if request.method == 'OPTIONS':
         return ('', 204)
@@ -1488,6 +1503,7 @@ def api_get_batch(batch_id):
 @csrf.exempt
 @login_or_api_token_required
 @with_session_csrf
+@requires('task.cancel')
 def api_cancel_batch(batch_id):
     if request.method == 'OPTIONS':
         return ('', 204)
@@ -1537,6 +1553,7 @@ def api_cancel_batch(batch_id):
 
 @app.route('/specs')
 @login_required
+@requires('spec.view')
 def specs_page():
     specs = CustomizationSpec.query.order_by(CustomizationSpec.name.asc()).all()
     return render_template('specs.html', specs=specs)
@@ -1544,6 +1561,7 @@ def specs_page():
 
 @app.route('/specs/new', methods=['GET', 'POST'])
 @login_required
+@requires('spec.edit')
 def specs_new():
     if request.method == 'GET':
         return render_template(
@@ -1574,6 +1592,7 @@ def specs_new():
 
 @app.route('/specs/<int:spec_id>/edit', methods=['GET', 'POST'])
 @login_required
+@requires('spec.edit')
 def specs_edit(spec_id):
     spec = CustomizationSpec.query.get_or_404(spec_id)
     if request.method == 'GET':
@@ -1608,6 +1627,7 @@ def specs_edit(spec_id):
 
 @app.route('/specs/<int:spec_id>/delete', methods=['POST'])
 @login_required
+@requires('spec.edit')
 def specs_delete(spec_id):
     spec = CustomizationSpec.query.get_or_404(spec_id)
     name = spec.name
@@ -1621,6 +1641,7 @@ def specs_delete(spec_id):
 @csrf.exempt
 @login_or_api_token_required
 @with_session_csrf
+@requires('domain.test')
 def api_domain_test_credentials():
     """LDAP bind test for profile or manual join credentials (no clone)."""
     if request.method == 'OPTIONS':
@@ -1723,6 +1744,7 @@ def api_domain_test_credentials():
 @csrf.exempt
 @login_or_api_token_required
 @with_session_csrf
+@requires({'GET': 'spec.view', 'POST': 'spec.edit'})
 def api_specs():
     if request.method == 'OPTIONS':
         return '', 204
@@ -1746,6 +1768,7 @@ def api_specs():
 @csrf.exempt
 @login_or_api_token_required
 @with_session_csrf
+@requires({'GET': 'spec.view', 'PUT': 'spec.edit', 'DELETE': 'spec.edit'})
 def api_spec_detail(spec_id):
     if request.method == 'OPTIONS':
         return '', 204
@@ -1821,6 +1844,7 @@ def _spec_payload_from_form(form):
 
 @app.route('/clone_form')
 @login_required
+@requires('task.start')
 def clone_form():
     """Deep-link: old PDM/bookmarks land on the Clone + Sysprep wizard."""
     template_vmid = request.args.get('template_vmid')
@@ -1834,6 +1858,7 @@ def clone_form():
 
 @app.route('/sysprep_existing_vm_form/<vmid>')
 @login_required
+@requires('task.start')
 def sysprep_existing_vm_form(vmid):
     """Disabled: in-place Sysprep risks production VMs. Templates → clone+Sysprep."""
     remote_id = (request.args.get('remote_id') or '').strip()
@@ -1857,6 +1882,7 @@ def sysprep_existing_vm_form(vmid):
 @csrf.exempt
 @login_or_api_token_required
 @with_session_csrf
+@requires('task.start')
 def start_sysprep_existing_vm_task():
     """Always reject: in-place Sysprep of existing/production VMs is not allowed."""
     data = request.json or {}

@@ -16,6 +16,7 @@ from flask import jsonify, request
 from app import app
 from app.admin_secrets import admin_secret_names
 from app.api_auth import login_or_api_token_required
+from app.auth import requires
 from app.proxmox import (
     _looks_like_windows11_name,
     _looks_like_windows_server_name,
@@ -107,6 +108,7 @@ def _field_error(message, **fields):
 
 @app.route('/api/templates', methods=['GET', 'OPTIONS'])
 @login_or_api_token_required
+@requires('template.view')
 def api_list_templates():
     if request.method == 'OPTIONS':
         return ('', 204)
@@ -139,6 +141,7 @@ def api_list_templates():
 
 @app.route('/api/domain_profiles', methods=['GET', 'OPTIONS'])
 @login_or_api_token_required
+@requires('preset.view')
 def api_list_domain_profiles():
     if request.method == 'OPTIONS':
         return ('', 204)
@@ -158,6 +161,7 @@ def api_list_domain_profiles():
 
 @app.route('/api/admin_secrets', methods=['GET', 'OPTIONS'])
 @login_or_api_token_required
+@requires('preset.view')
 def api_list_admin_secrets():
     if request.method == 'OPTIONS':
         return ('', 204)

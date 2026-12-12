@@ -10,31 +10,64 @@ worker) after the core routes and tasks are registered::
     acme = "acme_guestos:register"
 
     # acme_guestos/__init__.py
+    GUESTOS_EXTENSION_API = 2          # or a set of versions, e.g. {1, 2}
+
     def register(registry, app):
         registry.set_edition('enterprise')
         registry.set_offline_join_provider(MyProvider())
 
+The module that defines ``register`` must declare ``GUESTOS_EXTENSION_API``, the
+version(s) of this hook API it was built for. An add-on that does not support
+``EXTENSION_API`` is refused at startup.
+
 ``GUESTOS_EXTENSIONS`` controls loading: unset or ``all`` loads every installed
 add-on, ``none`` loads none, and a comma-separated list loads only those names.
 
-An add-on that fails to load is logged and skipped. GuestOS keeps running as
-the Community edition without it.
+An add-on that fails to load is logged and skipped, and anything it changed
+before failing is undone. GuestOS keeps running as the Community edition.
 """
 from __future__ import annotations
 
 import logging
+import sys
 from dataclasses import dataclass
 from importlib import metadata
 from typing import Any, Callable, Iterable, Optional, Protocol
 
 ENTRY_POINT_GROUP = 'guestos.extensions'
 
+# Version of the hook API below. Bump it only for changes that break existing
+# add-ons (a hook removed or its signature changed); adding hooks does not.
+#   1: edition, offline join provider
+#   2: auth backend, authorizer and permissions
+EXTENSION_API = 2
+
 COMMUNITY = 'community'
 ENTERPRISE = 'enterprise'
 EDITIONS = (COMMUNITY, ENTERPRISE)
 
+# Permissions the core checks with ``app.auth.requires``. An authorizer decides
+# who holds which. Community allows everything to every signed-in caller.
+PERMISSIONS = {
+    'template.view': 'List Proxmox templates and their disks',
+    'preset.view': 'List domain profiles and admin secret names (never values)',
+    'task.view': 'See jobs, batches, job progress and provisioning limits',
+    'task.start': 'Start clone and customization jobs (single and bulk)',
+    'task.cancel': 'Cancel a running batch',
+    'spec.view': 'See customization specs',
+    'spec.edit': 'Create, change and delete customization specs',
+    'domain.test': 'Test domain join credentials against AD',
+    'metrics.view': 'Read job metrics',
+}
+
 log = logging.getLogger(__name__)
 
+
+class IncompatibleExtension(RuntimeError):
+    """The add-on was built for a different ``EXTENSION_API``."""
+
+
+# --- hook interfaces -------------------------------------------------------------
 
 class OfflineJoinProvider(Protocol):
     """Creates the AD computer account ahead of time for an offline domain join.
@@ -53,6 +86,60 @@ class OfflineJoinProvider(Protocol):
         ...
 
 
+class AuthBackend(Protocol):
+    """Who can sign in to the web UI, and how.
+
+    Users are Flask-Login user objects (``is_authenticated``, ``get_id()`` ...).
+    Machine API tokens are checked separately and are not users.
+    """
+
+    name: str
+    # Template rendered by GET /login and on a failed sign-in.
+    login_template: str
+    # Message flashed when authenticate() returns None.
+    login_error: str
+
+    def load_user(self, user_id: str) -> Any:
+        """User for a session's stored id, or None."""
+
+    def authenticate(self, form: Any) -> Any:
+        """User for the submitted login form, or None when sign-in fails."""
+
+    def launch_user(self) -> Any:
+        """User to sign in for a verified PDM one-click launch, or None."""
+
+    def must_change_password(self, user: Any) -> bool:
+        """True blocks the user from everything but changing their password."""
+
+    def default_credentials_in_use(self) -> bool:
+        """True when any account still has the shipped default password (health check)."""
+
+    def change_password(self, user: Any, current: str, new: str, confirm: str) -> Optional[str]:
+        """Change ``user``'s password. Returns an error message, or None on success."""
+
+
+@dataclass(frozen=True)
+class Principal:
+    """The caller of a request, as seen by the authorizer.
+
+    ``kind`` is ``user`` (a signed-in session; ``user`` is set) or ``api_token``
+    (a machine API token; ``token_fingerprint`` comes from
+    ``app.auth.token_fingerprint``, never the token itself).
+    """
+
+    kind: str
+    user: Any = None
+    token_fingerprint: Optional[str] = None
+
+
+Authorizer = Callable[[Principal, str], bool]
+
+
+def allow_all(principal: Principal, permission: str) -> bool:
+    """Community authorizer: every signed-in user and API token may do everything."""
+    return True
+
+
 @dataclass(frozen=True)
 class LoadedExtension:
     name: str
@@ -65,8 +152,13 @@ class FailedExtension:
     error: str
 
 
+# --- registry --------------------------------------------------------------------
+
 class Registry:
     """What the core asks of installed add-ons. One instance: ``registry``."""
+
+    # Fields an add-on can change; restored if its register() fails.
+    _HOOK_FIELDS = ('_edition', '_offline_join', '_auth_backend', '_authorizer')
 
     def __init__(self) -> None:
         self.reset()
@@ -76,6 +168,15 @@ class Registry:
         self.failed: list[FailedExtension] = []
         self._edition = COMMUNITY
         self._offline_join: Optional[OfflineJoinProvider] = None
+        self._auth_backend: Optional[AuthBackend] = None
+        self._authorizer: Optional[Authorizer] = None
+
+    def _snapshot(self) -> dict:
+        return {f: getattr(self, f) for f in self._HOOK_FIELDS}
+
+    def _restore(self, snapshot: dict) -> None:
+        for field, value in snapshot.items():
+            setattr(self, field, value)
 
     # --- edition ---------------------------------------------------------------
     @property
@@ -123,9 +224,45 @@ class Registry:
                           getattr(provider, 'name', '?'))
             return None
 
+    # --- sign-in -----------------------------------------------------------------
+    @property
+    def auth_backend(self) -> AuthBackend:
+        if self._auth_backend is None:
+            raise RuntimeError('no auth backend installed; call load_extensions() first')
+        return self._auth_backend
+
+    def set_auth_backend(self, backend: AuthBackend) -> None:
+        """Replace the sign-in backend. The last call wins."""
+        if backend is None:
+            raise ValueError('an auth backend is required')
+        self._auth_backend = backend
+
+    # --- permissions ---------------------------------------------------------------
+    def set_authorizer(self, authorizer: Authorizer) -> None:
+        """Replace the permission check: ``authorizer(principal, permission) -> bool``."""
+        if not callable(authorizer):
+            raise ValueError('authorizer must be callable')
+        self._authorizer = authorizer
+
+    def authorize(self, principal: Optional[Principal], permission: str) -> bool:
+        """True when ``principal`` holds ``permission``. Fails closed: no caller,
+        no authorizer, an unknown permission or an authorizer error all deny."""
+        if principal is None or permission not in PERMISSIONS:
+            return False
+        authorizer = self._authorizer
+        if authorizer is None:
+            return False
+        try:
+            return authorizer(principal, permission) is True
+        except Exception:  # noqa: BLE001 - deny on error, never crash the request
+            log.exception('authorizer failed for %s; denying', permission)
+            return False
+
 
 registry = Registry()
 
+
+# --- built-ins -----------------------------------------------------------------------
 
 class _BuiltinOfflineJoin:
     """Samba ``net offlinejoin`` provider shipped in the core (``app.domain_odj``)."""
@@ -144,8 +281,14 @@ class _BuiltinOfflineJoin:
 
 
 def _register_builtins(reg: Registry) -> None:
-    reg.set_offline_join_provider(_BuiltinOfflineJoin())
+    from app.auth import SinglePasswordBackend
 
+    reg.set_offline_join_provider(_BuiltinOfflineJoin())
+    reg.set_auth_backend(SinglePasswordBackend())
+    reg.set_authorizer(allow_all)
+
+
+# --- loading ---------------------------------------------------------------------------
 
 def _selected(name: str, setting: str) -> bool:
     setting = (setting or '').strip().lower()
@@ -159,6 +302,34 @@ def _selected(name: str, setting: str) -> bool:
 def _dist_version(ep: Any) -> Optional[str]:
     dist = getattr(ep, 'dist', None)
     return getattr(dist, 'version', None) if dist is not None else None
+
+
+def _declared_api(register: Any) -> set:
+    """The ``GUESTOS_EXTENSION_API`` versions declared by ``register``'s module."""
+    module = sys.modules.get(getattr(register, '__module__', '') or '')
+    declared = getattr(module, 'GUESTOS_EXTENSION_API', None)
+    if declared is None:
+        return set()
+    if isinstance(declared, int):
+        return {declared}
+    try:
+        return {int(v) for v in declared}
+    except (TypeError, ValueError):
+        return set()
+
+
+def check_api(register: Any) -> None:
+    """Raise IncompatibleExtension unless ``register``'s module supports ``EXTENSION_API``."""
+    declared = _declared_api(register)
+    if not declared:
+        raise IncompatibleExtension(
+            f'declares no GUESTOS_EXTENSION_API; this GuestOS needs {EXTENSION_API}'
+        )
+    if EXTENSION_API not in declared:
+        raise IncompatibleExtension(
+            f'built for extension API {sorted(declared)}, but this GuestOS provides '
+            f'{EXTENSION_API}; install a matching version of the add-on'
+        )
 
 
 def load_extensions(
@@ -182,14 +353,17 @@ def load_extensions(
         if not _selected(ep.name, setting):
             log.info('extension %s: installed but not enabled (GUESTOS_EXTENSIONS)', ep.name)
             continue
-        # Undo anything a half-registered add-on changed before it failed.
-        before = (reg._edition, reg._offline_join)
+        before = reg._snapshot()
         try:
             register: Callable[[Registry, Any], None] = ep.load()
+            check_api(register)
             register(reg, app)
         except Exception as exc:  # noqa: BLE001 - keep running without the add-on
-            reg._edition, reg._offline_join = before
-            log.exception('extension %s: failed to load; continuing without it', ep.name)
+            reg._restore(before)
+            if isinstance(exc, IncompatibleExtension):
+                log.error('extension %s: not loaded: %s', ep.name, exc)
+            else:
+                log.exception('extension %s: failed to load; continuing without it', ep.name)
             reg.failed.append(FailedExtension(ep.name, f'{type(exc).__name__}: {exc}'))
             continue
         version = _dist_version(ep)

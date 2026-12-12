@@ -66,16 +66,21 @@ def login_or_api_token_required(view):
         g.auth_via_api_token = False
         if current_user.is_authenticated:
             return view(*args, **kwargs)
-        if (
-            request.is_json
-            or request.path.startswith('/api/')
-            or request.path.startswith('/start_')
-            or request.path.startswith('/task_status')
-        ):
+        if wants_json():
             return jsonify({'error': 'Unauthorized'}), 401
         return redirect(url_for('login', next=request.url))
 
     return wrapped
+
+
+def wants_json():
+    """True for machine-facing requests, which get JSON errors instead of pages."""
+    return (
+        request.is_json
+        or request.path.startswith('/api/')
+        or request.path.startswith('/start_')
+        or request.path.startswith('/task_status')
+    )
 
 
 def with_session_csrf(view):
