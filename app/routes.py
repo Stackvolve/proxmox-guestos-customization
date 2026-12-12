@@ -50,6 +50,7 @@ from app.util import public_error_text
 from app.extensions import registry as extensions
 from app.auth import requires
 from flask_login import login_user, logout_user, login_required, current_user
+import re
 import uuid
 import logging
 
@@ -94,8 +95,11 @@ def _apply_task_filters(query):
     remote_id = (request.args.get('remote_id') or '').strip()
     running_only = str(request.args.get('running') or '').lower() in ('1', 'true', 'yes')
     batch_id = (request.args.get('batch_id') or '').strip()
+    change_ref = (request.args.get('change_ref') or '').strip()
     if remote_id:
         query = query.filter(Task.remote_id == remote_id)
+    if change_ref:
+        query = query.filter(Task.change_ref == change_ref)
     if status:
         query = query.filter(Task.status == status)
     if running_only:
@@ -288,6 +292,39 @@ def _admit_domain_directory_checks(data):
 
 
 _REQUEST_ID_MAX = 64
+# What callers can rely on (docs/CHANGE_CONTRACT.md). ``features`` only grows
+# within one ``version``.
+CHANGE_CONTRACT = {'version': 1, 'features': ['idempotency_key', 'change_ref']}
+_CHANGE_REF_MAX = 128
+_CHANGE_REF_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/#-]*$')
+
+
+def _change_ref_from_request(data):
+    """Pop the optional change reference (docs/CHANGE_CONTRACT.md).
+
+    Taken from the ``X-Change-Ref`` header or ``change_ref`` in the body
+    (header wins). Returns ``(change_ref_or_None, error_response_or_None)``.
+    """
+    body_value = data.pop('change_ref', None) if isinstance(data, dict) else None
+    raw = request.headers.get('X-Change-Ref') or body_value or ''
+    change_ref = str(raw).strip()
+    if not change_ref:
+        return None, None
+    if len(change_ref) > _CHANGE_REF_MAX or not _CHANGE_REF_RE.match(change_ref):
+        msg = (
+            f'change_ref must be 1-{_CHANGE_REF_MAX} characters: letters, digits '
+            'and . _ : / # -, starting with a letter or digit.'
+        )
+        return None, _json_field_error(msg, change_ref=msg)
+    return change_ref, None
+
+
+def _change_ref_conflict(stored, sent):
+    """409 when an idempotent retry names a different change than the first call."""
+    if sent and stored != sent:
+        msg = 'request_id was already used with a different change_ref.'
+        return jsonify({'error': msg, 'errors': {'change_ref': msg}}), 409
+    return None
 
 
 def _single_start_request_id(data):
@@ -307,7 +344,7 @@ def _single_start_request_id(data):
     return request_id, None
 
 
-def _single_start_replay(request_id, task_name):
+def _single_start_replay(request_id, task_name, change_ref=None):
     """Return the earlier response when ``request_id`` already started a job.
 
     Only single (non-batch) tasks are matched, so a bulk ``request_id`` cannot
@@ -326,12 +363,18 @@ def _single_start_replay(request_id, task_name):
     if task.name != task_name:
         msg = 'request_id was already used for a different workflow.'
         return jsonify({'error': msg, 'errors': {'request_id': msg}}), 409
-    return jsonify({
+    conflict = _change_ref_conflict(task.change_ref, change_ref)
+    if conflict:
+        return conflict
+    resp = {
         'task_id': task.id,
         'request_id': request_id,
         'idempotent_replay': True,
         'status': task.status,
-    })
+    }
+    if task.change_ref:
+        resp['change_ref'] = task.change_ref
+    return jsonify(resp)
 
 
 @login_manager.user_loader
@@ -656,6 +699,7 @@ def api_version():
         'edition': extensions.edition,
         'build_time': app.config.get('APP_BUILD_TIME') or None,
         'min_pdm_guestos': '2.3.0',
+        'change_contract': CHANGE_CONTRACT,
     })
 
 
@@ -926,7 +970,10 @@ def start_sysprep_workflow():
     request_id, err = _single_start_request_id(data)
     if err:
         return err
-    replay = _single_start_replay(request_id, 'Sysprep Workflow')
+    change_ref, err = _change_ref_from_request(data)
+    if err:
+        return err
+    replay = _single_start_replay(request_id, 'Sysprep Workflow', change_ref)
     if replay:
         return replay
     ok, err = resolve_spec_from_request(data)
@@ -1004,6 +1051,7 @@ def start_sysprep_workflow():
         template_vmid=int(data['template_vmid']) if str(data.get('template_vmid', '')).isdigit() else None,
         remote_id=(data.get('remote_id') or None),
         request_id=request_id,
+        change_ref=change_ref,
         submitter=_request_submitter(),
         options_json=options_to_json(data),
     )
@@ -1029,6 +1077,8 @@ def start_sysprep_workflow():
     if request_id:
         resp['request_id'] = request_id
         resp['idempotent_replay'] = False
+    if change_ref:
+        resp['change_ref'] = change_ref
     if warnings:
         resp['warnings'] = warnings
     return jsonify(resp)
@@ -1042,6 +1092,9 @@ def start_sysprep_workflow():
 def start_appliance_workflow():
     """Clone an OPNsense template onto an untagged WAN NIC and an untagged LAN NIC."""
     data = request.json or {}
+    change_ref, err = _change_ref_from_request(data)
+    if err:
+        return err
     data['os_family'] = 'appliance'
     ok, err = resolve_pve_remote(data, _json_field_error)
     if not ok:
@@ -1084,6 +1137,7 @@ def start_appliance_workflow():
         hostname=(hostname or None),
         template_vmid=int(data['template_vmid']) if str(data.get('template_vmid', '')).isdigit() else None,
         remote_id=(data.get('remote_id') or None),
+        change_ref=change_ref,
         submitter=_request_submitter(),
         options_json=options_to_json(data),
     )
@@ -1091,6 +1145,8 @@ def start_appliance_workflow():
     db.session.commit()
     appliance_workflow_task.apply_async(args=(task_id, data), queue='clone_queue')
     resp = {'task_id': task_id}
+    if change_ref:
+        resp['change_ref'] = change_ref
     if warnings:
         resp['warnings'] = warnings
     return jsonify(resp)
@@ -1107,7 +1163,10 @@ def start_linux_cloudinit_workflow():
     request_id, err = _single_start_request_id(data)
     if err:
         return err
-    replay = _single_start_replay(request_id, 'Linux Cloud-Init Workflow')
+    change_ref, err = _change_ref_from_request(data)
+    if err:
+        return err
+    replay = _single_start_replay(request_id, 'Linux Cloud-Init Workflow', change_ref)
     if replay:
         return replay
     data['os_family'] = 'linux'
@@ -1161,6 +1220,7 @@ def start_linux_cloudinit_workflow():
         template_vmid=int(data['template_vmid']) if str(data.get('template_vmid', '')).isdigit() else None,
         remote_id=(data.get('remote_id') or None),
         request_id=request_id,
+        change_ref=change_ref,
         submitter=_request_submitter(),
         options_json=options_to_json(data),
     )
@@ -1186,6 +1246,8 @@ def start_linux_cloudinit_workflow():
     if request_id:
         resp['request_id'] = request_id
         resp['idempotent_replay'] = False
+    if change_ref:
+        resp['change_ref'] = change_ref
     if warnings:
         resp['warnings'] = warnings
     if caps:
@@ -1204,6 +1266,12 @@ def start_sysprep_bulk_workflow():
     items = payload.get('items') or []
     if not isinstance(items, list) or not items:
         return _json_field_error('items is required and must be a non-empty array.', items='Required.')
+    if 'change_ref' in shared or any(isinstance(i, dict) and 'change_ref' in i for i in items):
+        msg = 'change_ref applies to the whole batch: send it at the top level or in X-Change-Ref.'
+        return _json_field_error(msg, change_ref=msg)
+    change_ref, err = _change_ref_from_request(payload)
+    if err:
+        return err
     # Apply Customization Spec to shared defaults (request values still win).
     ok, err = resolve_spec_from_request(shared)
     if not ok:
@@ -1244,12 +1312,16 @@ def start_sysprep_bulk_workflow():
 
     existing = BatchRequest.query.filter_by(request_id=request_id).first()
     if existing:
+        conflict = _change_ref_conflict(existing.change_ref, change_ref)
+        if conflict:
+            return conflict
         existing.idempotent_replay = True
         existing.updated_at = db.func.now()
         db.session.commit()
         return jsonify({
             'batch_id': existing.id,
             'request_id': existing.request_id,
+            'change_ref': existing.change_ref,
             'idempotent_replay': True,
             'summary': _summarize_batch(existing),
         }), 200
@@ -1313,6 +1385,7 @@ def start_sysprep_bulk_workflow():
     batch = BatchRequest(
         id=batch_id,
         request_id=request_id,
+        change_ref=change_ref,
         status='RUNNING',
         submitted_by=_request_submitter(),
         remote_id=remote_id,
@@ -1378,6 +1451,7 @@ def start_sysprep_bulk_workflow():
             remote_id=(data.get('remote_id') or None),
             batch_id=batch_id,
             request_id=request_id,
+            change_ref=change_ref,
             sequence_no=idx,
             submitter=batch.submitted_by,
             options_json=options_to_json(data),
@@ -1431,6 +1505,7 @@ def start_sysprep_bulk_workflow():
     resp = {
         'batch_id': batch_id,
         'request_id': request_id,
+        'change_ref': change_ref,
         'accepted_count': len(enqueued_ids),
         'rejected_count': rejected + len(stash_failures),
         'task_ids': enqueued_ids,
@@ -1457,9 +1532,12 @@ def api_list_batches():
         offset = 0
     status = (request.args.get('status') or '').strip()
     remote_id = (request.args.get('remote_id') or '').strip()
+    change_ref = (request.args.get('change_ref') or '').strip()
     q = BatchRequest.query
     if status:
         q = q.filter(BatchRequest.status == status)
+    if change_ref:
+        q = q.filter(BatchRequest.change_ref == change_ref)
     if remote_id:
         q = q.filter(BatchRequest.remote_id == remote_id)
     total = q.count()

@@ -46,6 +46,8 @@ class Task(db.Model):
     hostname = db.Column(db.String(128), nullable=True, index=True)
     batch_id = db.Column(db.String(36), nullable=True, index=True)
     request_id = db.Column(db.String(64), nullable=True, index=True)
+    # Ticket or pull request that authorised this job (docs/CHANGE_CONTRACT.md).
+    change_ref = db.Column(db.String(128), nullable=True, index=True)
     sequence_no = db.Column(db.Integer, nullable=True)
     submitter = db.Column(db.String(128), nullable=True)
     error_code = db.Column(db.String(64), nullable=True)
@@ -103,6 +105,7 @@ class Task(db.Model):
             'hostname': self.hostname,
             'batch_id': self.batch_id,
             'request_id': self.request_id,
+            'change_ref': self.change_ref,
             'sequence_no': self.sequence_no,
             'submitter': self.submitter,
             'error_code': self.error_code,
@@ -185,6 +188,7 @@ class BatchRequest(db.Model):
     """Batch submission ledger for idempotency and operator status views."""
     id = db.Column(db.String(36), primary_key=True)
     request_id = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    change_ref = db.Column(db.String(128), nullable=True, index=True)
     status = db.Column(db.String(32), nullable=False, default='ACCEPTED', index=True)
     submitted_by = db.Column(db.String(128), nullable=True)
     remote_id = db.Column(db.String(128), nullable=True, index=True)
@@ -202,6 +206,7 @@ class BatchRequest(db.Model):
         return {
             'id': self.id,
             'request_id': self.request_id,
+            'change_ref': self.change_ref,
             'status': self.status,
             'submitted_by': self.submitted_by,
             'remote_id': self.remote_id,
