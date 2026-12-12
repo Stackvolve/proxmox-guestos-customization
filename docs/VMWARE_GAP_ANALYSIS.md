@@ -211,7 +211,7 @@ is not a Proxmox-specific problem — vSphere drives the same `DJOIN.EXE` and
 Broadcom documents the same retry-loop symptom.
 
 GuestOS now uses **Provisioning / `AccountData`** instead
-([OFFLINE_DOMAIN_JOIN.md](OFFLINE_DOMAIN_JOIN.md)), falling back to
+(Enterprise edition), falling back to
 `Add-Computer` after OOBE when the computer account cannot be provisioned.
 
 | Topic | Credential UnattendedJoin | GuestOS ODJ (specialize) | GuestOS late `Add-Computer` |
@@ -252,7 +252,6 @@ scope for this assessment.
 
 - [SECURITY.md](../SECURITY.md) — threat model
 - [AD_VALIDATION.md](AD_VALIDATION.md) — join layers
-- [OFFLINE_DOMAIN_JOIN.md](OFFLINE_DOMAIN_JOIN.md) — specialize join design
 - [UNATTENDED_JOIN_INVESTIGATION.md](UNATTENDED_JOIN_INVESTIGATION.md) — why credential UnattendedJoin was dropped
 - [FAILURE_RUNBOOK.md](FAILURE_RUNBOOK.md) — runner, scrub, probe timing
 - [WINDOWS_TEMPLATE.md](WINDOWS_TEMPLATE.md) — template requirements

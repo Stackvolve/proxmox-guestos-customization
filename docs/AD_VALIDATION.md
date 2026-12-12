@@ -126,17 +126,10 @@ Jobs history stores `domain_username` (and profile/domain) but never
 log so operators can diagnose without using the join account. See
 [FAILURE_RUNBOOK.md](FAILURE_RUNBOOK.md).
 
-In the **Enterprise** edition (from 2.9.0), joining during **specialize** uses
-**Offline Domain Join** (`DOMAIN_JOIN_ODJ`, default off). The Community edition
-always uses late `Add-Computer`. With ODJ, the GuestOS host provisions the computer account with Samba's
-`net offlinejoin provision` and ships the blob as
-`Microsoft-Windows-UnattendedJoin/Identification/Provisioning/AccountData`, so
-no credentials go into the answer file and the guest needs no DC contact to
-join. Unlike the old credential-based experiment this is **not** DHCP-only.
-When provisioning is not possible (host cannot reach a DC, missing rights,
-Samba error) the component is omitted and late `Add-Computer` runs as before;
-`setup.ps1` skips `Add-Computer` when `PartOfDomain` is already true.
-See [OFFLINE_DOMAIN_JOIN.md](OFFLINE_DOMAIN_JOIN.md) for the design and
+The **Enterprise** edition (from 2.9.0) can also join during **specialize**
+(Offline Domain Join, off by default), with no credentials in the answer file and
+`Add-Computer` as the fallback. The Community edition always uses late
+`Add-Computer`. See
 [UNATTENDED_JOIN_INVESTIGATION.md](UNATTENDED_JOIN_INVESTIGATION.md) for why the
 credential-based `JoinDomain` path was abandoned (always `0x52e`, ~15 min cost).
 
