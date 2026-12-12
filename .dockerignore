@@ -13,6 +13,8 @@ screenshots/
 tests/
 tmp/
 *.md
+# License notices must ship inside the image (LICENSE has no extension and is kept).
+!THIRD_PARTY_NOTICES.md
 *.tar
 .github/
 .coverage
