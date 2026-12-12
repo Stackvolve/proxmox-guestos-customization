@@ -10,7 +10,7 @@
 #
 #   # Air-gap host: load + up (no registry, no Caddy required)
 #   docker load -i guestos-${GUESTOS_VERSION}.tar
-#   export GUESTOS_VERSION=2.8.10
+#   export GUESTOS_VERSION=2.9.0
 #   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml \
 #     -f docker-compose.offline.yml up -d --no-build
 #
