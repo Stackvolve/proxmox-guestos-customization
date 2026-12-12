@@ -464,9 +464,9 @@ def sysprep_workflow_task(self, task_id, data):
                 # Provision the AD computer account now that the clone exists, so
                 # specialize can join offline. Soft-fails to late Add-Computer.
                 if _as_bool(data.get('join_domain'), False):
-                    from app.domain_odj import provision_odj_blob
+                    from app.extensions import registry as extensions
                     from app.task_options import options_to_json
-                    odj_blob = provision_odj_blob(data, hostname)
+                    odj_blob = extensions.provision_offline_join(data, hostname)
                     if odj_blob:
                         data['odj_account_data'] = odj_blob
                         data['domain_join_method'] = 'odj'

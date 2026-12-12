@@ -47,6 +47,7 @@ from app.bulk_validate import validate_bulk_items
 from app.admin_secrets import resolve_admin_password
 from app.validators import ValidationError
 from app.util import public_error_text
+from app.extensions import registry as extensions
 from flask_login import login_user, logout_user, login_required, current_user
 import uuid
 import logging
@@ -652,6 +653,7 @@ def _celery_queue_worker_checks():
 def api_version():
     return jsonify({
         'version': app.config.get('APP_VERSION', '0.0.0'),
+        'edition': extensions.edition,
         'build_time': app.config.get('APP_BUILD_TIME') or None,
         'min_pdm_guestos': '2.3.0',
     })
@@ -876,7 +878,7 @@ def sysprep_form():
         default_workgroup=DEFAULT_WORKGROUP,
         specs=specs,
         workflow_flags={
-            'odj': bool(app.config.get('DOMAIN_JOIN_ODJ')),
+            'odj': extensions.offline_join_enabled(),
             'appx_guard': bool(app.config.get('SYSPREP_APPX_GUARD', True)),
             'readiness': (app.config.get('SYSPREP_READINESS') or 'probe'),
             'restart_if_pending': bool(app.config.get('SYSPREP_RESTART_IF_PENDING', True)),
