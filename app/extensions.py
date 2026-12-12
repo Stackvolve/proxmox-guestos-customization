@@ -123,8 +123,8 @@ class Principal:
     """The caller of a request, as seen by the authorizer.
 
     ``kind`` is ``user`` (a signed-in session; ``user`` is set) or ``api_token``
-    (a machine API token; ``token_fingerprint`` is a short SHA-256 prefix of the
-    token, never the token itself).
+    (a machine API token; ``token_fingerprint`` comes from
+    ``app.auth.token_fingerprint``, never the token itself).
     """
 
     kind: str

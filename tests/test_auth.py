@@ -6,7 +6,7 @@ import types
 import pytest
 
 from app import app as flask_app
-from app.auth import SinglePasswordBackend, requires
+from app.auth import SinglePasswordBackend, requires, token_fingerprint
 from app.extensions import (
     EXTENSION_API,
     PERMISSIONS,
@@ -129,8 +129,17 @@ def test_api_token_principal_carries_fingerprint_not_token(client, deny, monkeyp
     assert resp.status_code == 403
     principal, _ = deny.seen[-1]
     assert principal.kind == 'api_token' and principal.user is None
-    assert principal.token_fingerprint and len(principal.token_fingerprint) == 16
-    assert 's3cret' not in principal.token_fingerprint
+    assert principal.token_fingerprint == token_fingerprint('s3cret-token')
+    assert len(principal.token_fingerprint) == 16
+    assert token_fingerprint('other-token') != principal.token_fingerprint
+
+
+def test_denial_log_has_no_request_controlled_values(client, deny, caplog):
+    _login(client)
+    with caplog.at_level('WARNING', logger='app.auth'):
+        client.get('/api/tasks?x=%0Afake-entry')
+    line = next(r.getMessage() for r in caplog.records if 'authz: denied' in r.getMessage())
+    assert line == 'authz: denied endpoint=api_list_tasks needs=task.view'
 
 
 def test_authorizer_error_denies(client, monkeypatch):

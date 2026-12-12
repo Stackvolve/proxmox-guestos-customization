@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from functools import wraps
+from functools import lru_cache, wraps
 from typing import Any, Optional
 
 from flask import abort, g, jsonify, request
@@ -26,6 +26,10 @@ log = logging.getLogger(__name__)
 
 DEFAULT_UI_PASSWORD = 'changeme'
 MIN_PASSWORD_LENGTH = 8
+
+# Fixed salt, so the same token gives the same fingerprint in every process and
+# in add-ons that map tokens to roles. Changing it changes every fingerprint.
+_FINGERPRINT_SALT = b'stackvolve-guestos/api-token-fingerprint/v1'
 
 
 class SinglePasswordBackend:
@@ -75,11 +79,27 @@ class SinglePasswordBackend:
         return None
 
 
+@lru_cache(maxsize=64)
+def token_fingerprint(token: str) -> str:
+    """Stable, non-reversible 16-hex-character id for an API token.
+
+    Uses scrypt (a slow key-derivation function) so the fingerprint can't be
+    brute-forced back to a short token. The result is cached per process; only
+    tokens that already passed authentication reach this, so the cache holds at
+    most the configured tokens. Add-ons call this to map their configured
+    tokens to roles.
+    """
+    digest = hashlib.scrypt(
+        token.encode(), salt=_FINGERPRINT_SALT, n=2**14, r=8, p=1, dklen=16,
+    )
+    return digest.hex()[:16]
+
+
 def current_principal() -> Optional[Principal]:
     """The caller of the current request, or None when not signed in."""
     if getattr(g, 'auth_via_api_token', False):
         token = extract_api_token()
-        fingerprint = hashlib.sha256(token.encode()).hexdigest()[:16] if token else None
+        fingerprint = token_fingerprint(token) if token else None
         return Principal('api_token', token_fingerprint=fingerprint)
     if current_user.is_authenticated:
         return Principal('user', user=current_user._get_current_object())
@@ -111,7 +131,8 @@ def requires(permission):
             needed = by_method.get(request.method, by_method.get(None))
             if needed and registry.authorize(current_principal(), needed):
                 return view(*args, **kwargs)
-            log.warning('authz: denied %s %s (needs %s)', request.method, request.path, needed)
+            # Only server-defined values: the endpoint name and the permission.
+            log.warning('authz: denied endpoint=%s needs=%s', request.endpoint, needed)
             if wants_json():
                 return jsonify({
                     'error': 'You do not have permission to do this.',

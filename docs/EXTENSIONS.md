@@ -80,8 +80,10 @@ Before calling the view, the core asks the authorizer
 - `principal.kind == "user"`: a signed-in session, with `principal.user` set
   to the user object from the auth backend.
 - `principal.kind == "api_token"`: a machine API token. `principal.token_fingerprint`
-  is the first 16 hex characters of the token's SHA-256 hash. The token itself
-  is never passed. Use the fingerprint to give tokens their own roles.
+  is a 16-hex-character id derived from the token with scrypt (see
+  `app.auth.token_fingerprint`). The token itself is never passed. To give
+  tokens their own roles, call `token_fingerprint(token)` on your configured
+  tokens and match the result.
 
 | Permission | Allows |
 |---|---|
