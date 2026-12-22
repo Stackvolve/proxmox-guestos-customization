@@ -16,6 +16,10 @@ explain a failed or slow job; do not act on a VM beyond reading its status.
   hostname or a real `OU=...` (`CN=Computers` is refused).
 - **Limits**: daily quota, running-job limit, batch size, storage at or above
   the block threshold. No in-app override; a Proxmox admin decides.
+- **Missing settings**: the preview needs cores, RAM and a network mode (plus an
+  address and prefix length for static). Ask the user or use a spec.
+- **These settings are not the ones previewed**: something changed after the
+  preview. Nothing was started; show a new preview and ask again.
 - **409 request_id already used for a different workflow**: get a fresh
   preview (new `request_id`).
 
