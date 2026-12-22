@@ -10,19 +10,25 @@ Safety rules built into the tools, not left to the prompt:
   preview (payload, template, limits, a fresh ``request_id``) and create
   nothing. The confirmed call must carry the ``request_id`` from the preview,
   so a retried call replays the same job instead of cloning twice.
+* The ``request_id`` ends in a fingerprint of the previewed plan. A confirmed
+  call with other settings is refused, so nothing starts that was not shown.
+* A preview is refused while size or network settings are missing, and runs
+  the server's own dry run when the server offers one.
 * Windows starts are refused when the server cannot resolve ``admin_secret``
   (older GuestOS), because such a server would clone with a blank password.
 * Nothing here deletes or cancels anything.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from guestos_mcp.client import GuestOSClient, GuestOSError
-from guestos_mcp.results import FINISHED, compact_task_row, summarize_task
+from guestos_mcp.results import FINISHED, compact_task_row, public_options, summarize_task
 
 
 class ToolError(Exception):
@@ -156,8 +162,9 @@ def _b(desc: str) -> Dict[str, Any]:
 
 REMOTE_ID = _s('Proxmox remote key from the server PVE_REMOTES_JSON. Omit for the default cluster.')
 REQUEST_ID = _s(
-    'Idempotency key. Use the request_id returned by the preview call. Retrying with the same '
-    'request_id returns the existing job instead of cloning again; a new VM needs a new id.',
+    'Idempotency key. Use the request_id returned by the preview call; it only fits the exact '
+    'settings of that preview. Retrying with the same request_id returns the existing job '
+    'instead of cloning again; a new VM or a changed setting needs a new preview.',
     minLength=1, maxLength=64,
 )
 CONFIRMED = _b(
@@ -166,7 +173,9 @@ CONFIRMED = _b(
 )
 
 _NETWORK = {
-    'network_mode': _s('dhcp or static.', enum=['dhcp', 'static']),
+    'network_mode': _s('dhcp or static. Windows needs it from here or from a spec; ask the user '
+                       'when it is not known. static also needs ip_address and a prefix length.',
+                       enum=['dhcp', 'static']),
     'ip_address': _s('IPv4 address for static mode.'),
     'gateway': _s('IPv4 default gateway (static mode).'),
     'dns_servers': _s('Comma-separated DNS servers. A domain profile fills this when blank.'),
@@ -180,8 +189,10 @@ _WINDOWS_PROPS: Dict[str, Any] = {
     'spec_id': _i('Customization Spec id (from guestos_list_presets). Spec values fill blanks; '
                   'explicit arguments win.', minimum=1),
     'spec_name': _s('Customization Spec name, instead of spec_id.'),
-    'cores': _i('vCPU cores (family caps apply).', minimum=1),
-    'ram': _i('Memory in MiB (family caps apply).', minimum=512),
+    'cores': _i('vCPU cores (family caps apply). Required here or in the spec; ask the user, '
+                'do not guess.', minimum=1),
+    'ram': _i('Memory in MiB (family caps apply). Required here or in the spec; ask the user, '
+              'do not guess.', minimum=512),
     **_NETWORK,
     'netmask_cidr': _i('Prefix length for static mode, e.g. 24.', minimum=1, maximum=32),
     'timezone': _s('Windows Time Zone ID, e.g. "W. Europe Standard Time".'),
@@ -347,12 +358,119 @@ def _preview(kind: str, endpoint: str, body: Dict[str, Any], request_id: str,
     return out
 
 
-def _confirmed_request_id(args: Dict[str, Any]) -> str:
+def _blank(value: Any) -> bool:
+    return value is None or value == ''
+
+
+def _effective(body: Dict[str, Any], spec) -> Dict[str, Any]:
+    """Settings after the spec filled the blanks (explicit arguments win)."""
+    out = {k: v for k, v in ((spec or {}).get('payload') or {}).items() if not _blank(v)}
+    out.update({k: v for k, v in body.items() if not _blank(v)})
+    return out
+
+
+def _require_settings(body: Dict[str, Any], spec, prefix_key: str, default_mode=None,
+                      items: Optional[List[Dict[str, Any]]] = None) -> None:
+    """Refuse a plan the server would reject; make the network mode explicit in ``body``."""
+    eff = _effective(body, spec)
+    missing = [key for key in ('cores', 'ram') if key not in eff]
+    if not eff.get('nics'):
+        mode = eff.get('network_mode')
+        if not mode:
+            has_ip = 'ip_address' in eff or any(not _blank(i.get('ip_address')) for i in items or [])
+            mode = 'static' if has_ip else default_mode
+            if mode:
+                body['network_mode'] = mode
+        if not mode:
+            missing.append(f'network_mode (dhcp, or static with ip_address and {prefix_key})')
+        elif mode == 'static':
+            if items is None:
+                if 'ip_address' not in eff:
+                    missing.append('ip_address (static mode)')
+            else:
+                missing += [f"ip_address for {i['hostname']} (static mode)"
+                            for i in items if _blank(i.get('ip_address'))]
+            if prefix_key not in eff:
+                missing.append(f'{prefix_key} (static mode)')
+    if missing:
+        raise ToolError(
+            f'Missing settings: {", ".join(missing)}. Nothing was started. Ask the user for them, '
+            'or use a spec that sets them. Do not choose values yourself.',
+            {'missing': missing},
+        )
+
+
+def _plan_tag(tool: str, body: Dict[str, Any], spec) -> str:
+    plan = json.dumps([tool, body, (spec or {}).get('payload')], sort_keys=True, default=str)
+    return hashlib.sha256(plan.encode('utf-8')).hexdigest()[:12]
+
+
+def _preview_request_id(ctx: ToolContext, args: Dict[str, Any], tag: str) -> str:
+    """Keep a given id that already belongs to this plan, otherwise issue a new one."""
+    given = (args.get('request_id') or '').strip()
+    if given.endswith('-' + tag):
+        return given
+    return f'{ctx.new_request_id()[:51]}-{tag}'
+
+
+def _confirmed_request_id(args: Dict[str, Any], tag: str) -> str:
     request_id = (args.get('request_id') or '').strip()
     if not request_id:
         raise ToolError('confirmed=true needs the request_id from the preview call. Call the '
                         'tool without confirmed first and show the preview to the user.')
+    if not request_id.endswith('-' + tag):
+        raise ToolError(
+            'These settings are not the ones previewed under this request_id, so the user has '
+            'not approved them. This call started nothing. Call the tool without confirmed, show '
+            'the new preview to the user and ask again. If an earlier confirmed call timed out, '
+            'look for its job with guestos_list_jobs first.'
+        )
     return request_id
+
+
+def _server_check(ctx: ToolContext, path: str, body: Dict[str, Any],
+                  request_id: str) -> Dict[str, Any]:
+    """Run the server's dry run: every check of a real start, nothing created.
+
+    Only sent when the server lists the feature. An older server would ignore
+    the flag and start the job.
+    """
+    version = _maybe(ctx, '/api/version')
+    contract = version.get('change_contract') if isinstance(version, dict) else None
+    features = contract.get('features') if isinstance(contract, dict) else None
+    if 'dry_run' not in (features or []):
+        return {'result': 'not available', 'warnings': [],
+                'note': 'This GuestOS server has no dry run; some problems only show at start.'}
+    try:
+        resp = ctx.client.request('POST', path, params={'dry_run': True},
+                                  body=dict(body, dry_run=True, request_id=request_id),
+                                  headers={'Idempotency-Key': request_id}) or {}
+    except GuestOSError as e:
+        if e.status is not None and 400 <= e.status < 500:
+            details = {k: v for k, v in e.as_dict().items() if k != 'error'}
+            raise ToolError(f'GuestOS would refuse this start: {e} Nothing was started.',
+                            details) from None
+        return {'result': 'failed',
+                'warnings': [f'The server-side check did not complete: {e} Nothing was started.']}
+    if resp.get('dry_run') is not True:
+        raise ToolError('GuestOS did not treat the check as a dry run and may have started a job. '
+                        'Look at guestos_list_jobs before doing anything else.', resp)
+    warnings = list(resp.get('warnings') or [])
+    if resp.get('idempotent_replay'):
+        known = resp.get('task_id') or resp.get('batch_id')
+        warnings.append(f'This request already started job {known}; confirming returns that job '
+                        'and creates nothing new.')
+        return {'result': 'already started', 'job': known, 'warnings': warnings}
+    rejected = [f"{i.get('hostname')}: {i.get('error')}" for i in resp.get('items') or []
+                if not i.get('would_start')]
+    if not resp.get('would_start'):
+        raise ToolError('GuestOS would refuse this start: '
+                        f'{"; ".join(rejected) or "no reason given"}. Nothing was started.', resp)
+    warnings += [f'GuestOS would reject {line}' for line in rejected]
+    out = {'result': 'passed', 'warnings': warnings}
+    if resp.get('options'):
+        out['options'] = public_options(resp['options'])
+    return out
 
 
 # --- read tools -------------------------------------------------------------------
@@ -502,23 +620,28 @@ def start_windows(ctx: ToolContext, args: Dict[str, Any]) -> Any:
     spec = _find_spec(ctx, body.get('spec_id'), body.get('spec_name'))
     _check_join(body, spec)
     admin_source = _admin_password_source(ctx, body, spec)
+    _require_settings(body, spec, 'netmask_cidr')
+    tag = _plan_tag('guestos_start_windows', body, spec)
     if not args.get('confirmed'):
         vmid = body['template_vmid']
         template = _template_info(ctx, vmid, 'windows', body.get('remote_id'))
         limits = _limits(ctx, vmid, body.get('remote_id'))
-        spec_payload = (spec or {}).get('payload') or {}
-        cores = body.get('cores', spec_payload.get('cores'))
-        ram = body.get('ram', spec_payload.get('ram'))
-        warnings = _limit_warnings(limits, 1, cores, ram)
+        settings = _effective(body, spec)
+        warnings = _limit_warnings(limits, 1, settings['cores'], settings['ram'])
+        request_id = _preview_request_id(ctx, args, tag)
+        check = _server_check(ctx, '/start_sysprep_workflow', body, request_id)
+        warnings += check.pop('warnings')
         return _preview('Clone and Sysprep 1 Windows VM', 'POST /start_sysprep_workflow', body,
-                        args.get('request_id') or ctx.new_request_id(), {
+                        request_id, {
                             'template': template,
                             'spec': spec,
+                            'settings': settings,
+                            'server_check': check,
                             'admin_password': admin_source,
                             'limits': limits,
                             'warnings': warnings,
                         })
-    request_id = _confirmed_request_id(args)
+    request_id = _confirmed_request_id(args, tag)
     body['request_id'] = request_id
     resp = _call(ctx.client.post, '/start_sysprep_workflow', body,
                  {'Idempotency-Key': request_id}) or {}
@@ -528,6 +651,8 @@ def start_windows(ctx: ToolContext, args: Dict[str, Any]) -> Any:
 def start_linux(ctx: ToolContext, args: Dict[str, Any]) -> Any:
     _require_writes(ctx)
     body = _payload(args, _LINUX_PROPS.keys())
+    _require_settings(body, None, 'netmask', default_mode='dhcp')
+    tag = _plan_tag('guestos_start_linux', body, None)
     if not args.get('confirmed'):
         vmid = body['template_vmid']
         template = _template_info(ctx, vmid, 'linux', body.get('remote_id'))
@@ -536,13 +661,17 @@ def start_linux(ctx: ToolContext, args: Dict[str, Any]) -> Any:
         if not body.get('sshkeys'):
             warnings.append('No sshkeys: login relies on what the template already has '
                             '(the MCP server does not pass cloud-init passwords).')
+        request_id = _preview_request_id(ctx, args, tag)
+        check = _server_check(ctx, '/start_linux_cloudinit_workflow', body, request_id)
+        warnings += check.pop('warnings')
         return _preview('Clone and cloud-init 1 Linux VM', 'POST /start_linux_cloudinit_workflow',
-                        body, args.get('request_id') or ctx.new_request_id(), {
+                        body, request_id, {
                             'template': template,
+                            'server_check': check,
                             'limits': limits,
                             'warnings': warnings,
                         })
-    request_id = _confirmed_request_id(args)
+    request_id = _confirmed_request_id(args, tag)
     body['request_id'] = request_id
     resp = _call(ctx.client.post, '/start_linux_cloudinit_workflow', body,
                  {'Idempotency-Key': request_id}) or {}
@@ -587,32 +716,38 @@ def start_windows_batch(ctx: ToolContext, args: Dict[str, Any]) -> Any:
     dupes = sorted({h for h in hostnames if hostnames.count(h) > 1})
     if dupes:
         raise ToolError(f'Duplicate hostnames in items: {", ".join(dupes)}.')
+    _require_settings(shared, spec, 'netmask_cidr', items=items)
+    plan = {'shared': shared, 'items': items}
+    tag = _plan_tag('guestos_start_windows_batch', plan, spec)
     if not args.get('confirmed'):
         vmid = shared['template_vmid']
         template = _template_info(ctx, vmid, 'windows', shared.get('remote_id'))
         limits = _limits(ctx, vmid, shared.get('remote_id'))
-        spec_payload = (spec or {}).get('payload') or {}
-        warnings = _limit_warnings(limits, len(items), shared.get('cores', spec_payload.get('cores')),
-                                   shared.get('ram', spec_payload.get('ram')))
+        settings = _effective(shared, spec)
+        warnings = _limit_warnings(limits, len(items), settings['cores'], settings['ram'])
         if template.get('windows_family') == 'server' or limits.get('bulk_allowed') is False:
             warnings.append('Batches are Windows 11 only; Server templates must be started one '
                             'at a time with guestos_start_windows.')
         max_items = limits.get('bulk_max_items')
         if isinstance(max_items, int) and len(items) > max_items:
             warnings.append(f'{len(items)} items exceeds the server batch limit of {max_items}.')
+        request_id = _preview_request_id(ctx, args, tag)
+        check = _server_check(ctx, '/start_sysprep_bulk_workflow', plan, request_id)
+        warnings += check.pop('warnings')
         return _preview(f'Clone and Sysprep {len(items)} Windows VMs (one batch)',
                         'POST /start_sysprep_bulk_workflow',
-                        {'shared': shared, 'items': items},
-                        args.get('request_id') or ctx.new_request_id(), {
+                        plan, request_id, {
                             'template': template,
                             'spec': spec,
+                            'settings': settings,
+                            'server_check': check,
                             'admin_password': admin_source,
                             'limits': limits,
                             'warnings': warnings,
                         })
-    request_id = _confirmed_request_id(args)
+    request_id = _confirmed_request_id(args, tag)
     resp = _call(ctx.client.post, '/start_sysprep_bulk_workflow',
-                 {'request_id': request_id, 'shared': shared, 'items': items},
+                 dict(plan, request_id=request_id),
                  {'Idempotency-Key': request_id}) or {}
     out = {
         'created': not resp.get('idempotent_replay', False),

@@ -127,6 +127,13 @@ def workflow_kind(name: Optional[str]) -> Optional[str]:
     return None
 
 
+def public_options(options: Any) -> Any:
+    """Job options without the join account name, which stays on the server."""
+    if not isinstance(options, dict):
+        return options
+    return {k: v for k, v in options.items() if k != 'domain_username'}
+
+
 def summarize_task(task: Dict[str, Any], include_log: bool = False,
                    log_tail_lines: int = 40) -> Dict[str, Any]:
     status = task.get('status') or 'PENDING'
@@ -168,7 +175,7 @@ def summarize_task(task: Dict[str, Any], include_log: bool = False,
     if task.get('join_summary'):
         out['join_summary'] = task.get('join_summary')
     if task.get('options'):
-        out['options'] = task.get('options')
+        out['options'] = public_options(task.get('options'))
     if not finished:
         hint = progress_hint(task.get('progress'))
         if hint:

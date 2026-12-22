@@ -22,7 +22,9 @@ verifies the result through the QEMU guest agent. You drive it with the
 2. **Confirm before creating anything.** Start tools are two-step: call
    without `confirmed` to get a preview, show the user the plan, and only after
    a clear yes call again with `confirmed: true` and the preview's
-   `request_id`. A yes for one VM is not a yes for the next.
+   `request_id`. A yes for one VM is not a yes for the next. If anything
+   changes after the yes (size, network, template), the tool refuses the call:
+   get a new preview, show it and ask again.
 3. **Never delete or cancel.** Failed clones stay in Proxmox, renamed
    `failed-<hostname>` and tagged `failed-customization`. Tell the user; a human
    decides what to remove.
@@ -65,7 +67,9 @@ Order of preference:
 3. Individual fields, only for what no preset covers.
 
 Ask the user for anything you cannot infer: hostname (Windows max 15
-characters), static IP vs DHCP, which domain. Do not invent IP addresses.
+characters), CPU cores and RAM, static IP vs DHCP, which domain. A Windows
+preview is refused until cores, RAM and the network mode are known. Do not
+invent sizes or IP addresses; you may suggest values, but the user decides.
 
 ### 3. Preview, confirm, start
 
@@ -74,7 +78,9 @@ characters), static IP vs DHCP, which domain. Do not invent IP addresses.
 - Show the user, briefly: template (name, VMID, family), hostname(s), CPU/RAM,
   network (DHCP or IP/gateway/DNS, VLAN), domain and OU if joining, where the
   admin password comes from (secret name, never a value), and every entry in
-  `warnings` (quota, storage, caps, running jobs).
+  `warnings` (quota, storage, caps, running jobs). `settings` holds the values
+  after the spec was applied. `server_check: passed` means GuestOS ran its own
+  checks; if it is `failed` or `not available`, say so.
 - After an explicit yes, call the same tool with the same arguments plus
   `confirmed: true` and `request_id` from the preview.
 - If the call fails with a network error or times out, retry **with the same
@@ -104,6 +110,8 @@ version:
 | Signal | Meaning | Tell the user |
 |---|---|---|
 | HTTP 400 at start | Validation: hostname, IP, caps, OU, unknown profile/spec/secret | Fix the named field; start again with a new preview |
+| `Missing settings` at preview | Cores, RAM or network not given and no spec sets them | Ask for the values; do not choose them |
+| `not the ones previewed` | The confirmed call differs from the approved plan | Show a new preview and ask again |
 | Limit / quota / inflight / storage message | Server-side cap | Report it; no in-app override (Proxmox admin decides) |
 | `domain_cred_probe` | Join account could not reach/bind a DC from the clone's VLAN | Check VLAN/DHCP/DNS and the profile account; do not re-run Sysprep on that clone |
 | `domain.failure_class: not_an_ou` | Target OU empty or `CN=Computers` | Set a real `OU=...` in the profile or `domain_ou` |

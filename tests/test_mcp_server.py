@@ -318,7 +318,8 @@ def test_windows_preview_creates_nothing():
     ctx, transport, _ = _ctx(_base_routes())
     out = run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))
     assert out['preview'] is True and out['created'] is False
-    assert out['request_id'] == 'mcp-fixed-id'
+    assert out['request_id'].startswith('mcp-fixed-id-') and len(out['request_id']) <= 64
+    assert out['server_check']['result'] == 'not available'
     assert out['template']['vmid'] == 100
     assert "lab-default" in out['admin_password']
     assert out['request_body']['hostname'] == 'WEB01'
@@ -335,13 +336,14 @@ def test_windows_confirmed_requires_request_id():
 
 def test_windows_confirmed_posts_with_idempotency_key():
     ctx, transport, _ = _ctx(_base_routes())
+    request_id = run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))['request_id']
     out = run_tool(ctx, 'guestos_start_windows',
-                   dict(WIN_ARGS, confirmed=True, request_id='mcp-fixed-id'))
+                   dict(WIN_ARGS, confirmed=True, request_id=request_id))
     assert out['created'] is True and out['task_id'] == 't-1'
     post = transport.posts()[0]
     assert post['path'] == '/start_sysprep_workflow'
-    assert post['headers']['Idempotency-Key'] == 'mcp-fixed-id'
-    assert post['body']['request_id'] == 'mcp-fixed-id'
+    assert post['headers']['Idempotency-Key'] == request_id
+    assert post['body']['request_id'] == request_id
     assert post['body']['admin_secret'] == 'lab-default'
     assert not any('password' in k for k in post['body'])
     assert 'confirmed' not in post['body']
@@ -351,7 +353,9 @@ def test_windows_replay_reports_no_new_vm():
     routes = _base_routes({('POST', '/start_sysprep_workflow'): (200, {
         'task_id': 't-old', 'request_id': 'r1', 'idempotent_replay': True, 'status': 'SUCCESS'})})
     ctx, _, _ = _ctx(routes)
-    out = run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS, confirmed=True, request_id='r1'))
+    request_id = run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))['request_id']
+    out = run_tool(ctx, 'guestos_start_windows',
+                   dict(WIN_ARGS, confirmed=True, request_id=request_id))
     assert out['created'] is False and out['idempotent_replay'] is True
     assert out['task_id'] == 't-old'
     assert 'no new VM' in out['note']
@@ -426,9 +430,11 @@ def test_linux_preview_and_confirm():
     ctx, transport, _ = _ctx(_base_routes())
     preview = run_tool(ctx, 'guestos_start_linux', dict(LINUX_ARGS))
     assert preview['preview'] is True
+    assert preview['request_body']['network_mode'] == 'dhcp'  # the default is shown
     assert any('sshkeys' in w for w in preview['warnings'])
-    out = run_tool(ctx, 'guestos_start_linux', dict(LINUX_ARGS, sshkeys='ssh-ed25519 AAA',
-                                                     confirmed=True, request_id='lin-1'))
+    args = dict(LINUX_ARGS, sshkeys='ssh-ed25519 AAA')
+    request_id = run_tool(ctx, 'guestos_start_linux', dict(args))['request_id']
+    out = run_tool(ctx, 'guestos_start_linux', dict(args, confirmed=True, request_id=request_id))
     assert out['task_id'] == 't-2'
     assert transport.posts()[0]['body']['sshkeys'] == 'ssh-ed25519 AAA'
 
@@ -441,16 +447,20 @@ def test_linux_rejects_windows_template():
 
 def test_batch_preview_and_confirm():
     ctx, transport, _ = _ctx(_base_routes())
-    args = {'shared': {'template_vmid': 100, 'spec_id': 7},
-            'items': [{'hostname': 'PC01'}, {'hostname': 'PC02', 'ip_address': '10.0.0.2'}]}
+    args = {'shared': {'template_vmid': 100, 'spec_id': 7, 'netmask_cidr': 24},
+            'items': [{'hostname': 'PC01', 'ip_address': '10.0.0.1'},
+                      {'hostname': 'PC02', 'ip_address': '10.0.0.2'}]}
     preview = run_tool(ctx, 'guestos_start_windows_batch', args)
     assert preview['request_body']['items'][1]['ip_address'] == '10.0.0.2'
+    assert preview['request_body']['shared']['network_mode'] == 'static'
     assert preview['warnings'] == []
-    out = run_tool(ctx, 'guestos_start_windows_batch', dict(args, confirmed=True, request_id='b-req'))
+    request_id = preview['request_id']
+    out = run_tool(ctx, 'guestos_start_windows_batch',
+                   dict(args, confirmed=True, request_id=request_id))
     assert out['batch_id'] == 'b-1' and out['task_ids'] == ['t-a', 't-b']
     post = transport.posts()[0]
-    assert post['body']['request_id'] == 'b-req'
-    assert post['headers']['Idempotency-Key'] == 'b-req'
+    assert post['body']['request_id'] == request_id
+    assert post['headers']['Idempotency-Key'] == request_id
 
 
 def test_batch_checks():
@@ -461,10 +471,166 @@ def test_batch_checks():
             'shared': {'template_vmid': 100, 'admin_secret': 'lab-default'},
             'items': [{'hostname': 'PC01'}, {'hostname': 'PC01'}]})
     out = run_tool(ctx, 'guestos_start_windows_batch', {
-        'shared': {'template_vmid': 101, 'admin_secret': 'lab-default'},
+        'shared': {'template_vmid': 101, 'admin_secret': 'lab-default', 'cores': 2, 'ram': 4096,
+                   'network_mode': 'dhcp'},
         'items': [{'hostname': 'S1'}, {'hostname': 'S2'}]})
     text = ' '.join(out['warnings'])
     assert 'Windows 11 only' in text and 'batch limit of 1' in text
+
+
+# --- complete plans, server dry run, confirmation bound to the plan -----------------
+
+DRY_RUN_VERSION = (200, {'version': '2.11.1', 'change_contract': {
+    'version': 1, 'features': ['idempotency_key', 'change_ref', 'dry_run']}})
+
+
+def _dry_run_routes(path, answer):
+    return _base_routes({('GET', '/api/version'): DRY_RUN_VERSION, ('POST', path): answer})
+
+
+def test_windows_preview_refused_while_settings_are_missing():
+    ctx, transport, _ = _ctx(_base_routes())
+    bare = {'template_vmid': 100, 'hostname': 'DEMO-01', 'admin_secret': 'lab-default',
+            'join_domain': True, 'domain_profile': 'lab'}
+    with pytest.raises(ToolError, match='Ask the user') as e:
+        run_tool(ctx, 'guestos_start_windows', bare)
+    assert [m.split(' ')[0] for m in e.value.details['missing']] == ['cores', 'ram', 'network_mode']
+    static = dict(WIN_ARGS, network_mode='static')
+    with pytest.raises(ToolError, match='ip_address.*netmask_cidr'):
+        run_tool(ctx, 'guestos_start_windows', static)
+    # A spec may supply them.
+    out = run_tool(ctx, 'guestos_start_windows', {
+        'template_vmid': 100, 'hostname': 'WEB01', 'spec_id': 7, 'network_mode': 'dhcp'})
+    assert out['settings']['cores'] == 4 and out['settings']['ram'] == 8192
+    assert transport.posts() == []
+
+
+def test_static_address_without_a_mode_is_shown_as_static():
+    ctx, _, _ = _ctx(_base_routes())
+    out = run_tool(ctx, 'guestos_start_linux',
+                   dict(LINUX_ARGS, ip_address='10.0.0.9', netmask=24))
+    assert out['request_body']['network_mode'] == 'static'
+    with pytest.raises(ToolError, match='netmask'):
+        run_tool(ctx, 'guestos_start_linux', dict(LINUX_ARGS, ip_address='10.0.0.9'))
+
+
+def test_batch_static_needs_an_address_per_vm():
+    ctx, _, _ = _ctx(_base_routes())
+    with pytest.raises(ToolError, match='ip_address for PC02'):
+        run_tool(ctx, 'guestos_start_windows_batch', {
+            'shared': {'template_vmid': 100, 'spec_id': 7, 'netmask_cidr': 24},
+            'items': [{'hostname': 'PC01', 'ip_address': '10.0.0.1'}, {'hostname': 'PC02'}]})
+
+
+@pytest.mark.parametrize('change', [
+    {'cores': 4}, {'ram': 8192}, {'hostname': 'WEB02'}, {'vlan': 5}, {'template_vmid': 101}])
+def test_confirm_refuses_settings_that_were_not_previewed(change):
+    ctx, transport, _ = _ctx(_base_routes())
+    request_id = run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))['request_id']
+    with pytest.raises(ToolError, match='not the ones previewed'):
+        run_tool(ctx, 'guestos_start_windows',
+                 {**WIN_ARGS, **change, 'confirmed': True, 'request_id': request_id})
+    with pytest.raises(ToolError, match='not the ones previewed'):
+        run_tool(ctx, 'guestos_start_windows',
+                 dict(WIN_ARGS, confirmed=True, request_id='made-up'))
+    assert transport.posts() == []
+
+
+def test_confirm_refused_when_the_spec_changed_after_the_preview():
+    args = {'template_vmid': 100, 'hostname': 'WEB01', 'spec_id': 7, 'network_mode': 'dhcp'}
+    ctx, _, _ = _ctx(_base_routes())
+    request_id = run_tool(ctx, 'guestos_start_windows', dict(args))['request_id']
+    spec = SPECS['specs'][0]
+    changed = {'specs': [dict(spec, payload=dict(spec['payload'], ram=65536))]}
+    ctx, transport, _ = _ctx(_base_routes({('GET', '/api/specs'): (200, changed)}))
+    with pytest.raises(ToolError, match='not the ones previewed'):
+        run_tool(ctx, 'guestos_start_windows', dict(args, confirmed=True, request_id=request_id))
+    assert transport.posts() == []
+
+
+def test_confirm_works_after_the_mcp_server_restarted():
+    ctx, _, _ = _ctx(_base_routes())
+    request_id = run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))['request_id']
+    fresh, _, _ = _ctx(_base_routes())
+    out = run_tool(fresh, 'guestos_start_windows',
+                   dict(WIN_ARGS, confirmed=True, request_id=request_id))
+    assert out['created'] is True
+
+
+def test_preview_keeps_only_an_id_that_fits_the_plan():
+    ctx, _, _ = _ctx(_base_routes())
+    first = run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))['request_id']
+    other = 'earlier-' + first.rsplit('-', 1)[1]
+    assert run_tool(ctx, 'guestos_start_windows',
+                    dict(WIN_ARGS, request_id=other))['request_id'] == other
+    changed = run_tool(ctx, 'guestos_start_windows',
+                       {**WIN_ARGS, 'cores': 4, 'request_id': first})['request_id']
+    assert changed != first
+
+
+def test_preview_runs_the_server_dry_run():
+    ctx, transport, _ = _ctx(_dry_run_routes('/start_sysprep_workflow', (200, {
+        'dry_run': True, 'would_start': True, 'options': {'network_mode': 'dhcp', 'vlan': 5,
+                                                           'domain_username': 'joiner'},
+        'warnings': ['storage 81% used']})))
+    out = run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))
+    assert out['server_check'] == {'result': 'passed',
+                                   'options': {'network_mode': 'dhcp', 'vlan': 5}}
+    assert 'storage 81% used' in out['warnings']
+    post, = transport.posts()
+    assert post['query'] == {'dry_run': 'true'} and post['body']['dry_run'] is True
+    assert 'dry_run' not in out['request_body']
+
+
+def test_preview_reports_what_the_server_would_refuse():
+    ctx, _, _ = _ctx(_dry_run_routes('/start_sysprep_workflow',
+                                     (400, {'error': 'Computer WEB01 exists in AD.'})))
+    with pytest.raises(ToolError, match='would refuse this start: Computer WEB01 exists') as e:
+        run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))
+    assert e.value.details == {'http_status': 400}  # does not replace the message
+
+
+def test_job_summary_hides_the_join_account():
+    out = results.summarize_task({'id': 't', 'status': 'SUCCESS', 'name': 'Sysprep Workflow',
+                                  'options': {'vlan': 5, 'domain_username': 'joiner'}})
+    assert out['options'] == {'vlan': 5}
+
+
+def test_preview_survives_a_failed_server_check():
+    ctx, _, _ = _ctx(_dry_run_routes('/start_sysprep_workflow', (502, {'error': 'Proxmox down'})))
+    out = run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))
+    assert out['server_check'] == {'result': 'failed'}
+    assert any('did not complete' in w and 'Proxmox down' in w for w in out['warnings'])
+
+
+def test_preview_says_so_when_the_dry_run_was_ignored():
+    ctx, _, _ = _ctx(_dry_run_routes('/start_sysprep_workflow', (200, {'task_id': 't-9'})))
+    with pytest.raises(ToolError, match='may have started a job'):
+        run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))
+
+
+def test_preview_points_at_a_job_that_already_exists():
+    ctx, _, _ = _ctx(_dry_run_routes('/start_sysprep_workflow', (200, {
+        'dry_run': True, 'would_start': False, 'idempotent_replay': True, 'task_id': 't-old'})))
+    out = run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))
+    assert out['server_check'] == {'result': 'already started', 'job': 't-old'}
+    assert any('t-old' in w for w in out['warnings'])
+
+
+def test_batch_preview_lists_items_the_server_would_reject():
+    rows = [{'hostname': 'PC01', 'would_start': True},
+            {'hostname': 'PC02', 'would_start': False, 'error': 'computer exists'}]
+    args = {'shared': {'template_vmid': 100, 'spec_id': 7, 'network_mode': 'dhcp'},
+            'items': [{'hostname': 'PC01'}, {'hostname': 'PC02'}]}
+    path = '/start_sysprep_bulk_workflow'
+    ctx, _, _ = _ctx(_dry_run_routes(path, (200, {
+        'dry_run': True, 'would_start': True, 'items': rows})))
+    out = run_tool(ctx, 'guestos_start_windows_batch', args)
+    assert 'GuestOS would reject PC02: computer exists' in out['warnings']
+    ctx, _, _ = _ctx(_dry_run_routes(path, (200, {
+        'dry_run': True, 'would_start': False, 'items': rows[1:]})))
+    with pytest.raises(ToolError, match='PC02: computer exists'):
+        run_tool(ctx, 'guestos_start_windows_batch', args)
 
 
 # --- waiting & results ------------------------------------------------------------------
@@ -728,6 +894,7 @@ def test_live_windows_preview_confirm_and_retry(live):
     args = dict(WIN_ARGS)
     preview = run_tool(ctx, 'guestos_start_windows', args)
     assert preview['created'] is False and captured == []
+    assert preview['server_check']['result'] == 'passed'  # the real dry run
     request_id = preview['request_id']
     first = run_tool(ctx, 'guestos_start_windows', dict(args, confirmed=True, request_id=request_id))
     again = run_tool(ctx, 'guestos_start_windows', dict(args, confirmed=True, request_id=request_id))

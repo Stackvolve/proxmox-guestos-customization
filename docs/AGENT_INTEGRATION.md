@@ -24,6 +24,16 @@ like PDM does. It never sees a Windows, domain or cloud-init password.
   warnings and a fresh `request_id`) unless called with `confirmed: true`. The
   confirmed call must carry that `request_id`. This holds even in clients that
   auto-approve tool calls.
+- **Only the previewed plan can start.** The `request_id` ends in a fingerprint
+  of the plan, including the spec's values. A confirmed call with any other
+  setting is refused before it reaches GuestOS. This stops an agent from
+  changing a plan by accident; it is not a signature and does not prove that a
+  person said yes.
+- **Complete, checked previews.** A preview is refused while cores, RAM or the
+  network settings are missing, and tells the agent to ask the user. On servers
+  that list `dry_run` in `/api/version` (2.11.0 and later) the preview also runs
+  the server's [dry run](CHANGE_CONTRACT.md), so a full quota, a bad OU or an
+  existing computer account shows up before the yes.
 - **Idempotent retries.** The `request_id` is sent as `Idempotency-Key` and in
   the body. Retrying the same request returns the existing job
   (`idempotent_replay: true`) instead of cloning twice.
