@@ -417,33 +417,40 @@ def _write_sysprep_files(
         _unlock_guest_path(vmid, r'C:\Windows\System32\GuestOS-RegisterSetup.ps1')
     except Exception as e:
         logging.warning('VM %s: pre-write unlock of GuestOS launchers failed: %s', vmid, e)
+    # Sysprep itself reads this one, so nothing may still hold it open.
     write_file_to_guest(vmid, unattended_xml, r'C:\Windows\System32\Sysprep\unattended.xml')
     # Launcher + task registration (specialize RunSynchronous calls RegisterSetup).
+    # None of the held_ok files is read before Sysprep has restarted Windows.
     write_file_to_guest(
         vmid,
         _FIRSTLOGON_CMD.encode('ascii'),
         r'C:\Windows\System32\GuestOS-FirstLogon.cmd',
+        held_ok=True,
     )
     write_file_to_guest(
         vmid,
         _REGISTER_SETUP_CMD.encode('ascii'),
         r'C:\Windows\System32\GuestOS-RegisterSetup.cmd',
+        held_ok=True,
     )
     write_file_to_guest(
         vmid,
         _specialize_cmd_bytes(_as_bool((data or {}).get('windows_evaluation'))),
         r'C:\Windows\System32\GuestOS-Specialize.cmd',
+        held_ok=True,
     )
     write_file_to_guest(
         vmid,
         _RUN_HIDDEN_VBS.encode('ascii'),
         r'C:\Windows\System32\GuestOS-RunHidden.vbs',
+        held_ok=True,
     )
     register_ps1 = render_template('sysprep/GuestOS-RegisterSetup.ps1').encode('utf-8-sig')
     write_file_to_guest(
         vmid,
         register_ps1,
         r'C:\Windows\System32\GuestOS-RegisterSetup.ps1',
+        held_ok=True,
     )
     staged = r'C:\Windows\Temp\GuestOS-setup.staged.ps1'
     last_err = None
@@ -490,6 +497,8 @@ def _write_sysprep_files(
     if last_err is not None:
         raise last_err
     try:
-        write_file_to_guest(vmid, setup_complete, r'C:\Windows\Setup\Scripts\SetupComplete.cmd')
+        write_file_to_guest(
+            vmid, setup_complete, r'C:\Windows\Setup\Scripts\SetupComplete.cmd', held_ok=True
+        )
     except Exception as e:
         logging.warning(f"VM {vmid}: best-effort SetupComplete.cmd write failed: {e}")

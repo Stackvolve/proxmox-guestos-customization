@@ -385,9 +385,12 @@ def test_write_sysprep_files_registers_task_launcher(monkeypatch):
     from app import sysprep_render as sr
 
     written = []
+    strict = []
 
-    def _write(vmid, content, path):
+    def _write(vmid, content, path, *, held_ok=False):
         written.append(path)
+        if not held_ok:
+            strict.append(path)
         return None
 
     monkeypatch.setattr(sr, 'write_file_to_guest', _write)
@@ -399,6 +402,11 @@ def test_write_sysprep_files_registers_task_launcher(monkeypatch):
     monkeypatch.setattr(sr, '_unlock_guest_path', lambda *a, **k: None)
     with flask_app.app_context():
         sr._write_sysprep_files(1, b'<xml/>', b'# ps1', b'@echo off')
+    # Read before the restart, so a file the agent still holds open is not enough.
+    assert strict == [
+        r'C:\Windows\System32\Sysprep\unattended.xml',
+        r'C:\Windows\Temp\GuestOS-setup.staged.ps1',
+    ]
     assert r'C:\Windows\System32\GuestOS-FirstLogon.cmd' in written
     assert r'C:\Windows\System32\GuestOS-RegisterSetup.cmd' in written
     assert r'C:\Windows\System32\GuestOS-Specialize.cmd' in written
