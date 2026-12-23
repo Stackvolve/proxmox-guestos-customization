@@ -419,6 +419,15 @@
 
     <div class="wizard-panel" data-step="4" hidden>
         <h2 class="step-title">Review</h2>
+        {% if workflow_flags.cd_available %}
+        <div class="mb-3">
+            <label for="file_delivery" class="form-label">How Windows gets its setup files</label>
+            <select class="form-select" id="file_delivery" name="file_delivery">
+                <option value="agent"{% if workflow_flags.file_delivery != 'cd' %} selected{% endif %}>Guest agent</option>
+                <option value="cd"{% if workflow_flags.file_delivery == 'cd' %} selected{% endif %}>CD (falls back to the guest agent)</option>
+            </select>
+        </div>
+        {% endif %}
         <dl class="review-dl row" id="review-summary"></dl>
         <h3 class="h6 mt-3">What happens next</h3>
         <ol id="review-steps" class="small ps-3 mb-2"

@@ -402,6 +402,34 @@ _RUN_HIDDEN_VBS = '\r\n'.join([
 ])
 
 
+_SETUP_COMPLETE = r'C:\Windows\Setup\Scripts\SetupComplete.cmd'
+
+
+def _guest_files(unattended_xml, setup_complete, data=None):
+    """``[(guest path, bytes)]`` Windows needs besides setup.ps1, answer file first."""
+    system32 = 'C:\\Windows\\System32\\'
+    evaluation = _as_bool((data or {}).get('windows_evaluation'))
+    return [
+        (system32 + 'Sysprep\\unattended.xml', unattended_xml),
+        # Launcher + task registration (specialize RunSynchronous calls RegisterSetup).
+        (system32 + 'GuestOS-FirstLogon.cmd', _FIRSTLOGON_CMD.encode('ascii')),
+        (system32 + 'GuestOS-RegisterSetup.cmd', _REGISTER_SETUP_CMD.encode('ascii')),
+        (system32 + 'GuestOS-Specialize.cmd', _specialize_cmd_bytes(evaluation)),
+        (system32 + 'GuestOS-RunHidden.vbs', _RUN_HIDDEN_VBS.encode('ascii')),
+        (system32 + 'GuestOS-RegisterSetup.ps1',
+         render_template('sysprep/GuestOS-RegisterSetup.ps1').encode('utf-8-sig')),
+        (_SETUP_COMPLETE, setup_complete),
+    ]
+
+
+def _start_sysprep_from_cd(cd, unattended_xml, setup_ps1, setup_complete, *, data=None, on_progress):
+    """Deliver the same files as :func:`_write_sysprep_files` on a CD and start Sysprep."""
+    files = _guest_files(unattended_xml, setup_complete, data)
+    files.append((r'C:\GuestOS\setup.ps1', setup_ps1))
+    cd.insert(files, setup_ps1)
+    cd.run(on_progress)
+
+
 def _write_sysprep_files(
     vmid, unattended_xml, setup_ps1, setup_complete, *, data=None
 ):
@@ -417,41 +445,11 @@ def _write_sysprep_files(
         _unlock_guest_path(vmid, r'C:\Windows\System32\GuestOS-RegisterSetup.ps1')
     except Exception as e:
         logging.warning('VM %s: pre-write unlock of GuestOS launchers failed: %s', vmid, e)
-    # Sysprep itself reads this one, so nothing may still hold it open.
-    write_file_to_guest(vmid, unattended_xml, r'C:\Windows\System32\Sysprep\unattended.xml')
-    # Launcher + task registration (specialize RunSynchronous calls RegisterSetup).
-    # None of the held_ok files is read before Sysprep has restarted Windows.
-    write_file_to_guest(
-        vmid,
-        _FIRSTLOGON_CMD.encode('ascii'),
-        r'C:\Windows\System32\GuestOS-FirstLogon.cmd',
-        held_ok=True,
-    )
-    write_file_to_guest(
-        vmid,
-        _REGISTER_SETUP_CMD.encode('ascii'),
-        r'C:\Windows\System32\GuestOS-RegisterSetup.cmd',
-        held_ok=True,
-    )
-    write_file_to_guest(
-        vmid,
-        _specialize_cmd_bytes(_as_bool((data or {}).get('windows_evaluation'))),
-        r'C:\Windows\System32\GuestOS-Specialize.cmd',
-        held_ok=True,
-    )
-    write_file_to_guest(
-        vmid,
-        _RUN_HIDDEN_VBS.encode('ascii'),
-        r'C:\Windows\System32\GuestOS-RunHidden.vbs',
-        held_ok=True,
-    )
-    register_ps1 = render_template('sysprep/GuestOS-RegisterSetup.ps1').encode('utf-8-sig')
-    write_file_to_guest(
-        vmid,
-        register_ps1,
-        r'C:\Windows\System32\GuestOS-RegisterSetup.ps1',
-        held_ok=True,
-    )
+    files = _guest_files(unattended_xml, setup_complete, data)
+    for path, raw in files[:-1]:
+        # Sysprep itself reads the answer file, so nothing may still hold that one
+        # open. The others are not read before Sysprep has restarted Windows.
+        write_file_to_guest(vmid, raw, path, held_ok=not path.endswith('unattended.xml'))
     staged = r'C:\Windows\Temp\GuestOS-setup.staged.ps1'
     last_err = None
     for attempt in range(1, 4):
@@ -497,8 +495,6 @@ def _write_sysprep_files(
     if last_err is not None:
         raise last_err
     try:
-        write_file_to_guest(
-            vmid, setup_complete, r'C:\Windows\Setup\Scripts\SetupComplete.cmd', held_ok=True
-        )
+        write_file_to_guest(vmid, setup_complete, _SETUP_COMPLETE, held_ok=True)
     except Exception as e:
         logging.warning(f"VM {vmid}: best-effort SetupComplete.cmd write failed: {e}")

@@ -44,6 +44,7 @@ from app.sysprep_render import (
     _validate_sysprep_network,
     _prepare_domain_join,
     _render_sysprep_files,
+    _start_sysprep_from_cd,
     _write_sysprep_files,
     _ensure_server_product_key,
 )
@@ -57,6 +58,7 @@ from app.sysprep_verify import (
 )
 from app.guest_readiness import restart_windows_for_pending_reboot, wait_for_windows_ready
 from app.appx_guard import block_store_updates, remediate_unprovisioned_apps, summarize_block
+from app.setup_cd import SetupCd, SetupCdUnusable, wants_cd
 from app.sysprep_power import (
     _guest_agent_responsive,
     _wait_for_vm_stopped,
@@ -242,6 +244,20 @@ def _fail_sysprep_task(task_id, message, vmid=None, hostname=None, error_code=No
     _finalize_batch_if_done(batch_id)
 
 
+def _log_line(task_id, message):
+    """Add a line to the job log without changing the job's status or message."""
+    append_task_log(Task.query.get(task_id), message)
+    db.session.commit()
+
+
+def _give_up_setup_cd(task_id, progress, reason):
+    """Say why this build goes on without the setup CD. Returns the new ``use_cd``."""
+    app.logger.warning("Task %s: setup CD not used: %s", task_id, reason)
+    update_task_progress(
+        task_id, progress, f"The setup CD could not be used ({reason}). Using the guest agent instead.")
+    return False
+
+
 def _clone_nics_arg(data):
     """Return nics list for clone_vm (bridge/vlan only), or None for single-NIC path."""
     nics = data.get('nics')
@@ -288,7 +304,12 @@ def sysprep_workflow_task(self, task_id, data):
                 _fail_sysprep_task(task_id, str(e), hostname=hostname, error_code='remote', data=data)
                 return
 
-            with use_pve_override(pve_override):
+            use_cd = wants_cd(data)
+            # Leaving this block takes the CD out and deletes it, however the build ends.
+            with use_pve_override(pve_override), SetupCd(
+                app.config.get('WINDOWS_FILES_STORAGE'),
+                log=lambda msg: _log_line(task_id, msg),
+            ) as setup_cd:
                 try:
                     require_windows_guest(data['template_vmid'])
                     _validate_sysprep_network(data)
@@ -373,6 +394,11 @@ def sysprep_workflow_task(self, task_id, data):
                 if _task_cancelled(task_id):
                     _abandon_cancelled_clone(task_id, vmid=new_vmid, hostname=hostname, data=data)
                     return
+                if use_cd:
+                    try:
+                        setup_cd.prepare(new_vmid)
+                    except SetupCdUnusable as e:
+                        use_cd = _give_up_setup_cd(task_id, 45, e)
                 set_lifecycle_tag(new_vmid, 'lifecycle-booting')
                 update_task_progress(task_id, 50, "Powering on VM...")
                 power_on_vm(new_vmid)
@@ -482,10 +508,23 @@ def sysprep_workflow_task(self, task_id, data):
                 _ensure_server_product_key(data, new_vmid)
                 # Re-render after MAC attach + optional Server GVLK injection.
                 unattended_xml, setup_ps1, setup_complete = _render_sysprep_files(data)
-                _write_sysprep_files(
-                    new_vmid, unattended_xml, setup_ps1, setup_complete, data=data
-                )
-                update_task_progress(task_id, 85, "Sysprep files written successfully.")
+                if use_cd:
+                    update_task_progress(task_id, 82, "Setup files: putting them on a CD for this VM...")
+                    try:
+                        _start_sysprep_from_cd(
+                            setup_cd, unattended_xml, setup_ps1, setup_complete, data=data,
+                            on_progress=lambda msg: update_task_progress(task_id, 84, msg),
+                        )
+                        update_task_progress(
+                            task_id, 85, "Setup files: delivered on a CD, which started Sysprep.")
+                    except SetupCdUnusable as e:
+                        use_cd = _give_up_setup_cd(task_id, 82, e)
+                if not use_cd:
+                    _write_sysprep_files(
+                        new_vmid, unattended_xml, setup_ps1, setup_complete, data=data
+                    )
+                    update_task_progress(
+                        task_id, 85, "Setup files: written through the guest agent.")
 
                 if _task_cancelled(task_id):
                     _abandon_cancelled_clone(task_id, vmid=new_vmid, hostname=hostname, data=data)
@@ -501,18 +540,22 @@ def sysprep_workflow_task(self, task_id, data):
                     'VM %s [sysprep]: starting sysprep.exe /generalize /oobe /shutdown',
                     new_vmid,
                 )
-                run_shutdown_command_in_guest(new_vmid, sysprep_command)
-                logging.info(
-                    'VM %s [sysprep]: sysprep command accepted by guest agent',
-                    new_vmid,
-                )
+                if use_cd:
+                    logging.info('VM %s [sysprep]: started from the setup CD', new_vmid)
+                else:
+                    run_shutdown_command_in_guest(new_vmid, sysprep_command)
+                    logging.info(
+                        'VM %s [sysprep]: sysprep command accepted by guest agent',
+                        new_vmid,
+                    )
 
                 power_ok = None
                 sysprep_failure = None
                 for sysprep_attempt in (1, 2):
                     try:
                         power_ok = _complete_sysprep_power_cycle(
-                            task_id, new_vmid, progress_base=92, agent_stable_for=post_agent_stable
+                            task_id, new_vmid, progress_base=92, agent_stable_for=post_agent_stable,
+                            before_power_on=setup_cd.remove,
                         )
                         sysprep_failure = None
                         break

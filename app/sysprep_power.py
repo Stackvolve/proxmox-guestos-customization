@@ -269,8 +269,12 @@ def _wait_for_sysprep_shutdown(
     return None
 
 
-def _complete_sysprep_power_cycle(task_id, vmid, progress_base=88, agent_stable_for=60):
+def _complete_sysprep_power_cycle(
+    task_id, vmid, progress_base=88, agent_stable_for=60, before_power_on=None,
+):
     """After sysprep is issued: wait for stop/reboot, power on if needed.
+
+    ``before_power_on`` runs while the VM is off.
 
     Returns True on success, False if the wait timed out (caller marks FAILURE).
 
@@ -308,6 +312,8 @@ def _complete_sysprep_power_cycle(task_id, vmid, progress_base=88, agent_stable_
             min(progress_base + 4, 94),
             "VM shut down. Powering back on...",
         )
+        if before_power_on:
+            before_power_on()
         power_on_vm(vmid)
     else:
         logging.info(

@@ -205,6 +205,17 @@ SYSPREP_RESTART_IF_PENDING = _env_bool('SYSPREP_RESTART_IF_PENDING', True)
 # exactly the ones it named and run Sysprep once more.
 SYSPREP_APPX_GUARD = _env_bool('SYSPREP_APPX_GUARD', True)
 
+# How the Windows setup files reach a clone, for starts that send no file_delivery:
+#   agent (default): written through the QEMU guest agent.
+#   cd:              on a small CD that starts Sysprep on its own (app/setup_cd.py).
+#                    Needs WINDOWS_FILES_STORAGE; falls back to the agent.
+WINDOWS_FILE_DELIVERY = (os.environ.get('WINDOWS_FILE_DELIVERY') or 'agent').strip().lower()
+if WINDOWS_FILE_DELIVERY not in ('agent', 'cd'):
+    WINDOWS_FILE_DELIVERY = 'agent'
+# Proxmox storage for those CDs (content type ISO). They hold the Administrator
+# password for a few minutes, so use one that only GuestOS can read.
+WINDOWS_FILES_STORAGE = (os.environ.get('WINDOWS_FILES_STORAGE') or '').strip()
+
 # Lab/smoke only: honor request fast_waits=true. Off by default in production.
 ALLOW_FAST_WAITS = _env_bool('ALLOW_FAST_WAITS', False)
 
