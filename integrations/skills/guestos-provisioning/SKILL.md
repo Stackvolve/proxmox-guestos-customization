@@ -83,8 +83,12 @@ invent sizes or IP addresses; you may suggest values, but the user decides.
   checks; if it is `failed` or `not available`, say so.
 - After an explicit yes, call the same tool with the same arguments plus
   `confirmed: true` and `request_id` from the preview.
-- If the call fails with a network error or times out, retry **with the same
-  `request_id`**; `idempotent_replay: true` means the job already exists.
+- If GuestOS does not answer, the tool looks for the job itself. When it reports
+  `started: unknown`, **do not repeat the call right away**: a second copy could
+  create a second VM. Wait 2 minutes, then look for the `request_id` with
+  `guestos_list_jobs`. Only if no job has it, repeat the call **with the same
+  arguments and `request_id`**; `idempotent_replay: true` means the job already
+  exists.
 
 ### 4. Wait and report
 

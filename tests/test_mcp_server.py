@@ -6,10 +6,14 @@ Proxmox still mocked, nothing is cloned).
 """
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
+import socket
+import ssl
 import sys
+import urllib.error
 import urllib.parse
 
 import pytest
@@ -42,11 +46,13 @@ class FakeTransport:
     def __init__(self, routes=None):
         self.routes = dict(routes or {})
         self.calls = []
+        self.timeouts = {}
 
     def __call__(self, method, url, headers, body, timeout):
         parsed = urllib.parse.urlsplit(url)
         query = dict(urllib.parse.parse_qsl(parsed.query))
         payload = json.loads(body) if body else None
+        self.timeouts[(method, parsed.path)] = timeout
         self.calls.append({'method': method, 'path': parsed.path, 'query': query,
                            'headers': headers, 'body': payload})
         route = self.routes.get((method, parsed.path))
@@ -184,12 +190,31 @@ def test_client_errors_do_not_leak_token():
 
 def test_client_network_error():
     def boom(*a):
-        raise OSError('connection refused')
+        raise ConnectionRefusedError('connection refused')
     client = GuestOSClient(_settings(), transport=boom)
     with pytest.raises(GuestOSError) as err:
         client.get('/api/version')
     assert 'Cannot reach GuestOS' in str(err.value)
     assert err.value.status == 0
+
+
+@pytest.mark.parametrize('error, uncertain, text', [
+    (urllib.error.URLError(ConnectionRefusedError(61, 'Connection refused')), False, 'Cannot reach'),
+    (urllib.error.URLError(socket.gaierror(8, 'unknown host')), False, 'Cannot reach'),
+    (urllib.error.URLError(ssl.SSLCertVerificationError('bad cert')), False, 'Cannot reach'),
+    (urllib.error.URLError(socket.timeout('timed out')), True, 'did not answer within 30 seconds'),
+    (socket.timeout('timed out'), True, 'did not answer within 30 seconds'),
+    (http.client.RemoteDisconnected('closed'), True, 'No answer from GuestOS'),
+    (ssl.SSLEOFError('dropped'), True, 'TLS error'),
+    (ssl.SSLCertVerificationError('bad cert'), False, 'TLS error'),
+    (http.client.IncompleteRead(b''), True, 'No answer from GuestOS'),
+])
+def test_client_tells_unreachable_from_unanswered(error, uncertain, text):
+    def boom(*a):
+        raise error
+    with pytest.raises(GuestOSError, match=text) as err:
+        GuestOSClient(_settings(), transport=boom).get('/api/version')
+    assert err.value.uncertain is uncertain and err.value.status == 0
 
 
 # --- argument checks -------------------------------------------------------------
@@ -843,6 +868,98 @@ def test_protocol_read_only_lists_fewer_tools():
     _rpc(server, 1, 'tools/list')
     names = {t['name'] for t in _messages(out)[0]['result']['tools']}
     assert names == {t.name for t in tools_for(read_only=True)}
+
+
+# --- starts that get no answer ----------------------------------------------------------------
+
+LINUX_ARGS = {'template_vmid': 102, 'hostname': 'web01', 'cores': 2, 'ram': 2048}
+BATCH_ARGS = {'shared': {'template_vmid': 100, 'spec_id': 7, 'netmask_cidr': 24},
+              'items': [{'hostname': 'PC01', 'ip_address': '10.0.0.1'},
+                        {'hostname': 'PC02', 'ip_address': '10.0.0.2'}]}
+
+
+def _no_answer(query, body):
+    raise socket.timeout('timed out')
+
+
+def _unanswered(tool, path, args, tasks, answer=_no_answer):
+    """Preview, then confirm against a server that never answers the start."""
+    slept = []
+    ctx, transport, _ = _ctx(_base_routes({('POST', path): answer}))
+    ctx.sleep = slept.append
+    request_id = run_tool(ctx, tool, dict(args))['request_id']
+    lookups = []
+
+    def list_tasks(query, body):
+        lookups.append(query)
+        return 200, {'tasks': tasks(request_id, len(lookups))}
+
+    transport.routes[('GET', '/api/tasks')] = list_tasks
+    try:
+        out = run_tool(ctx, tool, dict(args, confirmed=True, request_id=request_id))
+    except ToolError as e:
+        out = e
+    assert len(transport.posts()) == 1  # a start is never sent twice
+    return out, request_id, slept, transport
+
+
+@pytest.mark.parametrize('tool, path, args', [
+    ('guestos_start_windows', '/start_sysprep_workflow', WIN_ARGS),
+    ('guestos_start_linux', '/start_linux_cloudinit_workflow', LINUX_ARGS),
+])
+def test_unanswered_start_finds_its_job(tool, path, args):
+    out, request_id, slept, transport = _unanswered(tool, path, args, lambda rid, n: [
+        {'id': 't-other', 'request_id': 'someone-else'}, {'id': 't-9', 'request_id': rid}])
+    assert out['task_id'] == 't-9' and out['request_id'] == request_id and out['created'] is True
+    assert 'did start' in out['warnings'][0] and slept == []
+    assert transport.timeouts[('POST', path)] == 130.0
+    assert transport.timeouts[('GET', '/api/tasks')] == 30.0
+
+
+def test_unanswered_start_keeps_looking_for_a_moment():
+    out, _, slept, _ = _unanswered(
+        'guestos_start_windows', '/start_sysprep_workflow', WIN_ARGS,
+        lambda rid, n: [{'id': 't-9', 'request_id': rid}] if n == 3 else [])
+    assert out['task_id'] == 't-9' and slept == [5, 5]
+
+
+def test_unanswered_batch_finds_its_batch():
+    out, _, _, _ = _unanswered(
+        'guestos_start_windows_batch', '/start_sysprep_bulk_workflow', BATCH_ARGS,
+        lambda rid, n: [{'id': i, 'request_id': rid, 'batch_id': 'b-9'} for i in ('t-a', 't-b')])
+    assert out['batch_id'] == 'b-9' and out['task_ids'] == ['t-a', 't-b']
+
+
+@pytest.mark.parametrize('answer', [_no_answer, (504, {'error': 'Gateway timeout'})])
+def test_unanswered_start_without_a_job_says_unknown(answer):
+    out, request_id, _, _ = _unanswered('guestos_start_windows', '/start_sysprep_workflow',
+                                        WIN_ARGS, lambda rid, n: [], answer)
+    assert isinstance(out, ToolError)
+    assert out.details['started'] == 'unknown' and out.details['request_id'] == request_id
+    assert 'Do not repeat the call now' in str(out) and 'guestos_list_jobs' in str(out)
+
+
+@pytest.mark.parametrize('answer', [
+    (400, {'error': 'hostname is invalid'}),
+    lambda q, b: (_ for _ in ()).throw(ConnectionRefusedError('refused')),
+])
+def test_refused_start_is_not_reported_as_unknown(answer):
+    out, _, _, transport = _unanswered('guestos_start_windows', '/start_sysprep_workflow',
+                                       WIN_ARGS, lambda rid, n: [], answer)
+    assert isinstance(out, ToolError) and 'started' not in out.details
+    assert ('GET', '/api/tasks') not in transport.timeouts
+
+
+def test_longer_configured_timeout_also_applies_to_starts():
+    assert _settings(timeout=300).start_timeout == 300
+    assert _settings(timeout=5).start_timeout == 130
+
+
+def test_dry_run_waits_as_long_as_a_start():
+    ctx, transport, _ = _ctx(_dry_run_routes('/start_sysprep_workflow', (
+        200, {'dry_run': True, 'would_start': True})))
+    run_tool(ctx, 'guestos_start_windows', dict(WIN_ARGS))
+    assert transport.timeouts[('POST', '/start_sysprep_workflow')] == 130.0
 
 
 # --- against the real Flask routes (no VMs) --------------------------------------------------
