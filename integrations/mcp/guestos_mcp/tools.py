@@ -437,8 +437,8 @@ _LOOKUP_PAUSE = 5
 def _start(ctx: ToolContext, path: str, body: Dict[str, Any], request_id: str) -> Dict[str, Any]:
     """Send a confirmed start; when no answer comes back, look for the job it may have made.
 
-    GuestOS registers a job only after its checks, and two copies of one request
-    running at the same time are not deduplicated. So nothing is re-sent here.
+    GuestOS registers a job only after its checks, and servers up to 2.11.1 do not
+    deduplicate two copies of one request that overlap. So nothing is re-sent here.
     """
     try:
         return ctx.client.post(path, body, {'Idempotency-Key': request_id},

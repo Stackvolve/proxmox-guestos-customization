@@ -26,7 +26,7 @@ from app.windows_identity import (
     DEFAULT_LOCALE,
     DEFAULT_WORKGROUP,
 )
-from app import login_throttle
+from app import login_throttle, start_claims
 from app.api_auth import (
     login_or_api_token_required,
     request_has_valid_api_token,
@@ -454,6 +454,65 @@ def _single_start_replay(request_id, task_name, change_ref=None, dry_run=False):
         # A real start with this key would return the existing job.
         resp.update({'dry_run': True, 'would_start': False})
     return jsonify(resp)
+
+
+def _batch_replay(request_id, change_ref=None, dry_run=False):
+    """Return the earlier batch when ``request_id`` already started one."""
+    existing = BatchRequest.query.filter_by(request_id=request_id).first()
+    if not existing:
+        return None
+    conflict = _change_ref_conflict(existing.change_ref, change_ref)
+    if conflict:
+        return conflict
+    if dry_run:
+        # A real start with this key would return the existing batch.
+        return jsonify({
+            'dry_run': True,
+            'would_start': False,
+            'batch_id': existing.id,
+            'request_id': existing.request_id,
+            'change_ref': existing.change_ref,
+            'idempotent_replay': True,
+            'summary': _summarize_batch(existing),
+        }), 200
+    existing.idempotent_replay = True
+    existing.updated_at = db.func.now()
+    db.session.commit()
+    return jsonify({
+        'batch_id': existing.id,
+        'request_id': existing.request_id,
+        'change_ref': existing.change_ref,
+        'idempotent_replay': True,
+        'summary': _summarize_batch(existing),
+    }), 200
+
+
+def _start_in_progress():
+    """409 for a start whose key another request is still working on."""
+    msg = (
+        'A start with this request_id is still being checked. Nothing was started by this '
+        'request. Wait, then repeat it with the same request_id to get the job.'
+    )
+    resp = jsonify({'error': msg, 'errors': {'request_id': msg}, 'in_progress': True})
+    resp.headers['Retry-After'] = '10'
+    return resp, 409
+
+
+def _replay_or_claim(scope, request_id, find_replay, dry_run=False):
+    """The response for a repeated start, or None when this request may go on.
+
+    A real start with a ``request_id`` then holds the claim on it. A dry run
+    never claims, so it leaves nothing behind.
+    """
+    replay = find_replay()
+    if replay or dry_run or not request_id:
+        return replay
+    claimed = start_claims.claim(scope, request_id)
+    # The other request may have registered its job since the first look.
+    replay = find_replay()
+    if replay or claimed:
+        return replay
+    return _start_in_progress()
 
 
 @login_manager.user_loader
@@ -1044,6 +1103,7 @@ def linux_form():
 @login_or_api_token_required
 @with_session_csrf
 @requires('task.start')
+@start_claims.releases_start_claim
 def start_sysprep_workflow():
     data = request.json or {}
     request_id, err = _single_start_request_id(data)
@@ -1056,7 +1116,11 @@ def start_sysprep_workflow():
     callback_url, err = _callback_url_from_request(data)
     if err:
         return err
-    replay = _single_start_replay(request_id, 'Sysprep Workflow', change_ref, dry_run)
+
+    def find_replay():
+        return _single_start_replay(request_id, 'Sysprep Workflow', change_ref, dry_run)
+
+    replay = _replay_or_claim(start_claims.SINGLE, request_id, find_replay, dry_run)
     if replay:
         return replay
     ok, err = resolve_spec_from_request(data)
@@ -1145,6 +1209,9 @@ def start_sysprep_workflow():
         submitter=_request_submitter(),
         options_json=options_to_json(data),
     )
+    if not start_claims.consume():
+        db.session.rollback()
+        return find_replay() or _start_in_progress()
     db.session.add(task)
     db.session.commit()
 
@@ -1257,6 +1324,7 @@ def start_appliance_workflow():
 @login_or_api_token_required
 @with_session_csrf
 @requires('task.start')
+@start_claims.releases_start_claim
 def start_linux_cloudinit_workflow():
     """Clone a Linux template and customize via Proxmox cloud-init + QGA verify."""
     data = request.json or {}
@@ -1270,7 +1338,11 @@ def start_linux_cloudinit_workflow():
     callback_url, err = _callback_url_from_request(data)
     if err:
         return err
-    replay = _single_start_replay(request_id, 'Linux Cloud-Init Workflow', change_ref, dry_run)
+
+    def find_replay():
+        return _single_start_replay(request_id, 'Linux Cloud-Init Workflow', change_ref, dry_run)
+
+    replay = _replay_or_claim(start_claims.SINGLE, request_id, find_replay, dry_run)
     if replay:
         return replay
     data['os_family'] = 'linux'
@@ -1336,6 +1408,9 @@ def start_linux_cloudinit_workflow():
         submitter=_request_submitter(),
         options_json=options_to_json(data),
     )
+    if not start_claims.consume():
+        db.session.rollback()
+        return find_replay() or _start_in_progress()
     db.session.add(task)
     db.session.commit()
 
@@ -1412,6 +1487,7 @@ def _bulk_item_admit(shared, item):
 @login_or_api_token_required
 @with_session_csrf
 @requires('task.start')
+@start_claims.releases_start_claim
 def start_sysprep_bulk_workflow():
     payload = request.json or {}
     shared = dict(payload.get('shared') or {})
@@ -1472,32 +1548,13 @@ def start_sysprep_bulk_workflow():
     if not request_id:
         request_id = str(uuid.uuid4())
 
-    existing = BatchRequest.query.filter_by(request_id=request_id).first()
-    if existing:
-        conflict = _change_ref_conflict(existing.change_ref, change_ref)
-        if conflict:
-            return conflict
-        if dry_run:
-            # A real start with this key would return the existing batch.
-            return jsonify({
-                'dry_run': True,
-                'would_start': False,
-                'batch_id': existing.id,
-                'request_id': existing.request_id,
-                'change_ref': existing.change_ref,
-                'idempotent_replay': True,
-                'summary': _summarize_batch(existing),
-            }), 200
-        existing.idempotent_replay = True
-        existing.updated_at = db.func.now()
-        db.session.commit()
-        return jsonify({
-            'batch_id': existing.id,
-            'request_id': existing.request_id,
-            'change_ref': existing.change_ref,
-            'idempotent_replay': True,
-            'summary': _summarize_batch(existing),
-        }), 200
+    def find_replay():
+        return _batch_replay(request_id, change_ref, dry_run)
+
+    # A generated key cannot be repeated, so only a supplied one is claimed.
+    replay = _replay_or_claim(start_claims.BATCH, supplied_request_id, find_replay, dry_run)
+    if replay:
+        return replay
 
     template_vmid = shared.get('template_vmid')
     remote_id = (shared.get('remote_id') or '').strip() or None
@@ -1582,6 +1639,13 @@ def start_sysprep_bulk_workflow():
             resp['warnings'] = warnings
         return jsonify(resp), 200
 
+    # Check every item before writing: these checks use the network, and an open
+    # write transaction would lock out other starts on SQLite.
+    admitted = [_bulk_item_admit(shared, item) for item in items]
+
+    if not start_claims.consume():
+        db.session.rollback()
+        return find_replay() or _start_in_progress()
     batch_id = str(uuid.uuid4())
     batch = BatchRequest(
         id=batch_id,
@@ -1601,8 +1665,7 @@ def start_sysprep_bulk_workflow():
     rejected = 0
     task_refs = []
 
-    for idx, item in enumerate(items, start=1):
-        data, reason = _bulk_item_admit(shared, item)
+    for idx, (data, reason) in enumerate(admitted, start=1):
         if reason:
             rejected += 1
             continue
