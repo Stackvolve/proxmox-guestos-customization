@@ -27,6 +27,7 @@ A caller can check which parts a server offers with `GET /api/version`:
 - **A repeat returns the first job:** 200 with `idempotent_replay: true` and the existing `task_id` (or `batch_id`), even when that job failed. Use a new key to ask for a new VM.
 - **A repeat while the first request is still being checked** returns 409 with `in_progress: true` and a `Retry-After` header, and starts nothing. Wait, then repeat it with the same key. The other 409 answers have no `in_progress`: the key belongs to a different workflow or change, and repeating will not help.
 - **A refused start gives the key back,** so the corrected request can use it again. If a server process is killed during the checks, its key stays blocked for up to 3 minutes.
+- **A start that Proxmox could not answer gives the key back too:** 503 with `code: "proxmox_unavailable"` and a `Retry-After` header. The template was not checked, so this is not a refusal, and nothing was started. Repeat the same request with the same key later. For a batch this applies to all of its items: none are started.
 - **Single starts and batches keep separate keys.** Without a key, every request starts new jobs.
 
 ## Change reference
@@ -64,6 +65,7 @@ Add `?dry_run=true` to the URL, or `"dry_run": true` to the body, on any start e
 - **Checks that run:** spec and domain profile resolution, the Proxmox remote and template, resource caps, the daily quota, storage, and for domain joins the DNS preflight and the directory checks (hostname and OU). These talk to Proxmox and the domain controller exactly as a real start does.
 - **Nothing is created:** no job, no batch, no stored secrets and nothing queued. The idempotency key is not used up either, so the real start can reuse it.
 - **A failing check** returns the same 400 body a real start would return.
+- **A check that could not run** because Proxmox did not answer returns the same 503 as a real start (`code: "proxmox_unavailable"`). It says nothing about the request; try again later.
 - **A passing check** returns 200 with the plan:
 
 ```json

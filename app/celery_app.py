@@ -7,6 +7,7 @@ from app import celery, app, db
 from app.models import Task, _utcnow
 from app.task_janitor import finalize_batch_if_done as _finalize_batch_if_done
 from app.proxmox import (
+    ProxmoxUnavailableError,
     clone_vm,
     power_on_vm,
     power_off_vm,
@@ -580,6 +581,16 @@ def sysprep_workflow_task(self, task_id, data):
                 error_code='time_limit',
                 data=data,
             )
+        except ProxmoxUnavailableError as e:
+            app.logger.error("Task %s failed: %s", task_id, e)
+            _fail_sysprep_task(
+                task_id,
+                str(e),
+                vmid=new_vmid,
+                hostname=hostname,
+                error_code='proxmox_unavailable',
+                data=data,
+            )
         except Exception as e:
             app.logger.error(f"Task {task_id} failed: {e}", exc_info=True)
             _fail_sysprep_task(
@@ -850,6 +861,16 @@ def linux_cloudinit_workflow_task(self, task_id, data):
                 error_code='time_limit',
                 data=data,
             )
+        except ProxmoxUnavailableError as e:
+            app.logger.error("Task %s failed: %s", task_id, e)
+            _fail_sysprep_task(
+                task_id,
+                str(e),
+                vmid=new_vmid,
+                hostname=hostname,
+                error_code='proxmox_unavailable',
+                data=data,
+            )
         except Exception as e:
             app.logger.error(f"Linux task {task_id} failed: {e}", exc_info=True)
             _fail_sysprep_task(
@@ -1051,6 +1072,16 @@ def appliance_workflow_task(self, task_id, data):
                 vmid=new_vmid,
                 hostname=hostname,
                 error_code='time_limit',
+                data=data,
+            )
+        except ProxmoxUnavailableError as e:
+            app.logger.error("Task %s failed: %s", task_id, e)
+            _fail_sysprep_task(
+                task_id,
+                str(e),
+                vmid=new_vmid,
+                hostname=hostname,
+                error_code='proxmox_unavailable',
                 data=data,
             )
         except Exception as e:

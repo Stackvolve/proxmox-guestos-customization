@@ -13,6 +13,33 @@ from contextlib import contextmanager
 _pve_override = contextvars.ContextVar('pve_override', default=None)
 
 
+class ProxmoxUnavailableError(Exception):
+    """Proxmox could not be asked, so nothing is known about the VM.
+
+    Deliberately not a ``ValueError``: callers turn those into a final refusal
+    (HTTP 400), while this one is worth trying again (HTTP 503).
+    """
+
+
+def _proxmox_unavailable(vmid, reason):
+    """Log and build the error for a failed read of ``vmid``.
+
+    ``reason`` is an exception or a short text. Of an exception only the type or
+    HTTP status is used: its text can hold the host and user name.
+    """
+    if isinstance(reason, Exception):
+        status = getattr(reason, 'status_code', None)
+        reason = f'HTTP {status}' if isinstance(status, int) else type(reason).__name__
+    # Inline newline strip so CodeQL recognizes log-injection sanitization.
+    safe_vmid = str(vmid).replace('\r', '').replace('\n', '')[:32]
+    logging.warning("Could not read VM %s from Proxmox (%s)", safe_vmid, reason)
+    return ProxmoxUnavailableError(
+        f"Could not read VM {safe_vmid} from Proxmox ({reason}), so it was not checked. "
+        "This is a connection or server problem, not a problem with the VM or template. "
+        "Try again later."
+    )
+
+
 @contextmanager
 def use_pve_override(override):
     """Temporarily use remote-specific Proxmox credentials (or no-op)."""
@@ -48,7 +75,8 @@ def get_proxmox_api():
         )
         return proxmox
     except Exception as e:
-        logging.error(f"Error connecting to Proxmox: {e}")
+        # The exception text can hold the host and user name.
+        logging.error("Error connecting to Proxmox (%s)", type(e).__name__)
         return None
 
 # Proxmox QEMU ostype values for Windows guests (see qm.conf / PVE docs).
@@ -162,35 +190,68 @@ def _looks_like_windows11_name(name):
     )
 
 
-def _template_name_tags(vmid, node=None, proxmox=None):
-    """Return ``(name, tags, ostype)`` for a VM/template, best-effort."""
+def _require_proxmox_api(vmid, proxmox=None):
+    """The given or a new connection; raises ``ProxmoxUnavailableError`` without one."""
     proxmox = proxmox or get_proxmox_api()
-    name = None
-    tags = None
+    if not proxmox:
+        raise _proxmox_unavailable(vmid, 'no connection')
+    return proxmox
+
+
+def _find_cluster_vm(vmid, proxmox):
+    """The cluster's entry for ``vmid``, or None when there is no such VM."""
+    try:
+        vms = proxmox.cluster.resources.get(type='vm')
+    except Exception as e:
+        raise _proxmox_unavailable(vmid, e) from None
+    return next((vm for vm in vms if str(vm.get('vmid')) == str(vmid)), None)
+
+
+def _read_vm_config(vmid, node, proxmox):
+    """The config of a VM that the cluster lists on ``node``.
+
+    A VM deleted or migrated since that listing also ends up here as a failed
+    read. The next attempt lists it again and gets the right answer.
+    """
+    try:
+        return proxmox.nodes(node).qemu(vmid).config.get() or {}
+    except Exception as e:
+        raise _proxmox_unavailable(vmid, e) from None
+
+
+def _is_template_entry(vm):
+    """True when a cluster entry is a template.
+
+    While a node is offline or has just started, Proxmox lists its VMs with
+    status ``unknown`` and leaves the template flag out.
+    """
+    if vm.get('template') is None and vm.get('status') == 'unknown':
+        raise _proxmox_unavailable(vm.get('vmid'), 'its node reports no status')
+    return vm.get('template') == 1
+
+
+def _template_name_tags(vmid, node=None, proxmox=None):
+    """Return ``(name, tags, ostype)`` for a VM/template; all None for an unknown VM.
+
+    Raises ``ProxmoxUnavailableError`` when a failed read leaves the name or tags
+    open: guessing then would apply the Windows 11 rules to a Server template.
+    """
+    proxmox = _require_proxmox_api(vmid, proxmox)
+    vm = _find_cluster_vm(vmid, proxmox) or {}
+    name = vm.get('name')
+    tags = vm.get('tags')
     ostype = None
-    if proxmox:
-        for vm in proxmox.cluster.resources.get(type='vm'):
-            if str(vm.get('vmid')) == str(vmid):
-                name = vm.get('name')
-                tags = vm.get('tags')
-                node = node or vm.get('node')
-                break
-        node = node or _get_vm_node(vmid)
-        if node:
-            try:
-                cfg = proxmox.nodes(node).qemu(vmid).config.get() or {}
-            except Exception as e:
-                # Inline newline strip so CodeQL recognizes log-injection sanitization.
-                safe_vmid = str(vmid).replace('\r', '').replace('\n', '')[:32]
-                logging.warning(
-                    "Could not read template metadata for VM %s (%s)",
-                    safe_vmid,
-                    type(e).__name__,
-                )
-                cfg = {}
-            name = name or cfg.get('name')
-            tags = tags if tags not in (None, '') else cfg.get('tags')
-            ostype = cfg.get('ostype')
+    node = node or vm.get('node')
+    if node:
+        try:
+            cfg = _read_vm_config(vmid, node, proxmox)
+        except ProxmoxUnavailableError:
+            if not name or not tags:
+                raise
+            cfg = {}
+        name = name or cfg.get('name')
+        tags = tags if tags not in (None, '') else cfg.get('tags')
+        ostype = cfg.get('ostype')
     return name, tags, ostype
 
 
@@ -297,29 +358,22 @@ def is_linux_ostype(ostype):
 
 
 def get_vm_ostype(vmid, node=None, proxmox=None):
-    """Return the QEMU ``ostype`` for ``vmid``, or None on failure."""
-    proxmox = proxmox or get_proxmox_api()
-    if not proxmox:
-        return None
-    node = node or _get_vm_node(vmid)
+    """Return the QEMU ``ostype`` for ``vmid``; None when it has none or does not exist.
+
+    Raises ``ProxmoxUnavailableError`` when it could not be read.
+    """
+    proxmox = _require_proxmox_api(vmid, proxmox)
+    node = node or (_find_cluster_vm(vmid, proxmox) or {}).get('node')
     if not node:
         return None
-    try:
-        cfg = proxmox.nodes(node).qemu(vmid).config.get()
-    except Exception as e:
-        # Inline newline strip so CodeQL recognizes log-injection sanitization.
-        safe_vmid = str(vmid).replace('\r', '').replace('\n', '')[:32]
-        logging.warning(
-            "Could not read ostype for VM %s (%s)",
-            safe_vmid,
-            type(e).__name__,
-        )
-        return None
-    return cfg.get('ostype')
+    return _read_vm_config(vmid, node, proxmox).get('ostype')
 
 
 def require_windows_guest(vmid, node=None, proxmox=None):
-    """Raise ``ValueError`` unless ``vmid`` has a Windows ``ostype``."""
+    """Raise ``ValueError`` unless ``vmid`` has a Windows ``ostype``.
+
+    ``ProxmoxUnavailableError`` when it could not be read.
+    """
     ostype = get_vm_ostype(vmid, node=node, proxmox=proxmox)
     if not is_windows_ostype(ostype):
         raise ValueError(
@@ -330,7 +384,10 @@ def require_windows_guest(vmid, node=None, proxmox=None):
 
 
 def require_linux_guest(vmid, node=None, proxmox=None):
-    """Raise ``ValueError`` unless ``vmid`` has a Linux ``ostype``."""
+    """Raise ``ValueError`` unless ``vmid`` has a Linux ``ostype``.
+
+    ``ProxmoxUnavailableError`` when it could not be read.
+    """
     ostype = get_vm_ostype(vmid, node=node, proxmox=proxmox)
     if not is_linux_ostype(ostype):
         raise ValueError(
@@ -341,14 +398,13 @@ def require_linux_guest(vmid, node=None, proxmox=None):
 
 
 def is_proxmox_template(vmid, proxmox=None):
-    """True when cluster resources mark ``vmid`` as a QEMU template."""
-    proxmox = proxmox or get_proxmox_api()
-    if not proxmox:
-        return False
-    for vm in proxmox.cluster.resources.get(type='vm'):
-        if str(vm.get('vmid')) == str(vmid):
-            return vm.get('template') == 1
-    return False
+    """True when cluster resources mark ``vmid`` as a QEMU template.
+
+    False for a VM that does not exist. Raises ``ProxmoxUnavailableError`` when
+    Proxmox could not tell.
+    """
+    vm = _find_cluster_vm(vmid, _require_proxmox_api(vmid, proxmox))
+    return vm is not None and _is_template_entry(vm)
 
 
 def require_sysprep_template(template_vmid, proxmox=None):
@@ -356,7 +412,7 @@ def require_sysprep_template(template_vmid, proxmox=None):
 
     In-place Sysprep of ordinary VMs is not allowed (protects production guests).
     """
-    proxmox = proxmox or get_proxmox_api()
+    proxmox = _require_proxmox_api(template_vmid, proxmox)
     if not is_proxmox_template(template_vmid, proxmox=proxmox):
         raise ValueError(
             f"VMID {template_vmid} is not a Proxmox template. "
@@ -368,7 +424,7 @@ def require_sysprep_template(template_vmid, proxmox=None):
 
 def require_linux_template(template_vmid, proxmox=None):
     """Linux Proxmox template suitable for clone + cloud-init customize."""
-    proxmox = proxmox or get_proxmox_api()
+    proxmox = _require_proxmox_api(template_vmid, proxmox)
     if not is_proxmox_template(template_vmid, proxmox=proxmox):
         raise ValueError(
             f"VMID {template_vmid} is not a Proxmox template. "
@@ -451,6 +507,11 @@ def get_network_bridges():
     return [by_iface[k] for k in sorted(by_iface.keys())]
 
 def _get_vm_node(vmid):
+    """Node of a VM; None when it does not exist or Proxmox cannot be reached.
+
+    For work on a clone. The checks before a start must tell those two apart, so
+    they use ``_find_cluster_vm``.
+    """
     proxmox = get_proxmox_api()
     if not proxmox:
         return None
@@ -681,14 +742,11 @@ def clone_vm(template_vmid, hostname, cores, ram, bridge, vlan, max_attempts=5, 
 
     ``os_family`` is ``windows`` (default) or ``linux`` — selects ostype gate.
     """
-    proxmox = get_proxmox_api()
-    if not proxmox:
-        raise Exception("Failed to connect to Proxmox.")
-
-    template_info = next((vm for vm in proxmox.cluster.resources.get(type='vm') if str(vm.get('vmid')) == str(template_vmid)), None)
+    proxmox = _require_proxmox_api(template_vmid)
+    template_info = _find_cluster_vm(template_vmid, proxmox)
     if not template_info:
         raise Exception(f"Template with VMID {template_vmid} not found.")
-    if template_info.get('template') != 1:
+    if not _is_template_entry(template_info):
         raise Exception(f"VMID {template_vmid} is not a Proxmox template.")
 
     node = template_info['node']

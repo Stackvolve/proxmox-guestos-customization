@@ -988,6 +988,7 @@ def live(app, client, monkeypatch):
 
     monkeypatch.setattr('app.routes.sysprep_workflow_task', _Task)
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    monkeypatch.setattr('app.routes.classify_windows_guest_family', lambda vmid: 'win11')
     monkeypatch.setattr('app.catalog_api.list_templates', lambda fam: [
         {'vmid': 100, 'name': 'win11-golden', 'os_family': 'windows', 'windows_family': 'win11'}])
     gclient = GuestOSClient(_settings(base_url='http://localhost'), transport=_flask_transport(client))

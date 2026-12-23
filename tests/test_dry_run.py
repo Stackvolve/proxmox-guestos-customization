@@ -46,6 +46,7 @@ def _capture_sysprep(monkeypatch):
 
     monkeypatch.setattr('app.routes.sysprep_workflow_task', _Task)
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    monkeypatch.setattr('app.routes.classify_windows_guest_family', lambda vmid: 'win11')
     return captured
 
 

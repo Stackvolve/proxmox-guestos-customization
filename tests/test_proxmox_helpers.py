@@ -166,8 +166,8 @@ def test_get_template_vms_windows_only(monkeypatch):
 
 def test_require_windows_guest_rejects_linux(monkeypatch):
     configs = {50: {'ostype': 'l26'}}
-    monkeypatch.setattr(pm, 'get_proxmox_api', lambda: _FakeProxmoxTemplates([], configs))
-    monkeypatch.setattr(pm, '_get_vm_node', lambda vmid: 'pve')
+    vms = [{'vmid': 50, 'name': 'web', 'node': 'pve'}]
+    monkeypatch.setattr(pm, 'get_proxmox_api', lambda: _FakeProxmoxTemplates(vms, configs))
     try:
         pm.require_windows_guest(50)
         assert False, 'expected ValueError'
@@ -198,7 +198,6 @@ def test_require_sysprep_template_accepts_windows_template(monkeypatch):
     vms = [{'vmid': 120, 'name': 'tpl', 'template': 1, 'node': 'pve'}]
     configs = {120: {'ostype': 'win10'}}
     monkeypatch.setattr(pm, 'get_proxmox_api', lambda: _FakeProxmoxTemplates(vms, configs))
-    monkeypatch.setattr(pm, '_get_vm_node', lambda vmid: 'pve')
     assert pm.require_sysprep_template(120) == 'win10'
 
 

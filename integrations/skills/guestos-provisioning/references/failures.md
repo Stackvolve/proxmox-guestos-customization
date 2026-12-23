@@ -31,6 +31,13 @@ explain a failed or slow job; do not act on a VM beyond reading its status.
 - **409 request_id already used for a different workflow**: get a fresh
   preview (new `request_id`).
 
+## Proxmox did not answer (HTTP 503 from a start tool)
+
+- **Could not read VM … from Proxmox**: GuestOS could not check the template.
+  The template is not known to be wrong, and nothing was started. Wait a minute
+  and repeat the same call with the same `request_id`. If it keeps happening,
+  tell the user that GuestOS cannot reach Proxmox.
+
 ## While running (by progress)
 
 - **0-50% clone**: a full clone of a large disk takes a while.
@@ -58,6 +65,7 @@ explain a failed or slow job; do not act on a VM beyond reading its status.
 | `verify_exception` | The verify step crashed. Check worker health/logs. |
 | `time_limit` | Workflow hit its time limit (~4h). |
 | `stale` | No update for `TASK_STALE_AFTER_SECONDS` (default 6h); marked failed by the janitor. |
+| `proxmox_unavailable` | The worker could not read the template from Proxmox (connection or server problem). The template is not known to be wrong. |
 | `secrets_stash` | Server could not stash secrets (Redis/database). Nothing was cloned. |
 
 ## Domain results

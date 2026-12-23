@@ -75,6 +75,7 @@ def test_sysprep_start_with_api_token_skips_csrf(client, app, monkeypatch):
 
     monkeypatch.setattr('app.routes.sysprep_workflow_task', _Task)
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    monkeypatch.setattr('app.routes.classify_windows_guest_family', lambda vmid: 'win11')
     resp = client.post(
         '/start_sysprep_workflow',
         json={
@@ -111,6 +112,7 @@ def test_sysprep_start_defaults_bridge_from_primary(client, app, monkeypatch):
 
     monkeypatch.setattr('app.routes.sysprep_workflow_task', _Task)
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    monkeypatch.setattr('app.routes.classify_windows_guest_family', lambda vmid: 'win11')
     resp = client.post(
         '/start_sysprep_workflow',
         json={
@@ -214,6 +216,7 @@ def test_sysprep_workflow_known_remote_id_does_not_put_secrets_in_celery(client,
 
     monkeypatch.setattr('app.routes.sysprep_workflow_task', _Task)
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win10')
+    monkeypatch.setattr('app.routes.classify_windows_guest_family', lambda vmid: 'win11')
     resp = client.post(
         '/start_sysprep_workflow',
         json={

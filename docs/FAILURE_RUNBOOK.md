@@ -233,6 +233,23 @@ while the guest may already have `setup.done`. Check:
 
 Non-lifecycle tags (e.g. `uuid:…`, family tags) are preserved.
 
+## Proxmox did not answer (`proxmox_unavailable`)
+
+"Could not read VM … from Proxmox" means that GuestOS could not check the
+template. It does not mean that the template is wrong.
+
+- **At a start or dry run:** HTTP 503 with `code: "proxmox_unavailable"`. Nothing
+  was started. Repeat the request with the same `request_id`.
+- **On a job:** `error_code=proxmox_unavailable`. Start again with a new
+  `request_id`.
+
+The text in brackets is the cause: an error type such as `ConnectionError` or
+`ReadTimeout`, an HTTP status from Proxmox, `no connection` (the log line
+`Error connecting to Proxmox` just before it has the error type), or
+`its node reports no status` (the template's node is offline or just started). If
+it keeps happening, check the network path to Proxmox, the node, and the
+configured Proxmox account (`AuthenticationError`, `HTTP 403`).
+
 ## Silent disk skip (removed)
 
 `manage_disks=true` on a non-Server template now **fails validation** (no silent disable). Name/tag the template (`windowsserver2019|2022|2025`, `server2022`, `guestos-disk`, …) or omit `manage_disks`. Disk customize is not exposed in the PDM Customize UI — use the machine API / smoke script.

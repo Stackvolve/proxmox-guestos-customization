@@ -90,6 +90,8 @@ Compose runs separate workers for these queues (`worker`, `verify-worker`).
 - Idempotency supports safe retries via `Idempotency-Key` or payload `request_id`.
   A repeat while the first request is still being checked gets 409 with
   `in_progress: true`; wait and repeat it with the same key.
+- When Proxmox does not answer during these checks, the whole batch gets 503 with
+  `code: "proxmox_unavailable"` and no item starts. Repeat it later with the same key.
 - Cancel marks matching pending/running tasks as `CANCELLED` best-effort.
   Clones that already have a `result_vmid` are renamed/tagged
   `failed-customization` and hard-stopped when PVE is reachable.
