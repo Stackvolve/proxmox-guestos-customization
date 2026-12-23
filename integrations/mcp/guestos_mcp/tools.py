@@ -14,6 +14,8 @@ Safety rules built into the tools, not left to the prompt:
   call with other settings is refused, so nothing starts that was not shown.
 * A preview is refused while size or network settings are missing, and runs
   the server's own dry run when the server offers one.
+* When a confirmed start gets no answer, the tool looks for its job by
+  ``request_id`` before it reports anything, because GuestOS may have started it.
 * Windows starts are refused when the server cannot resolve ``admin_secret``
   (older GuestOS), because such a server would clone with a blank password.
 * Nothing here deletes or cancels anything.
@@ -428,6 +430,52 @@ def _confirmed_request_id(args: Dict[str, Any], tag: str) -> str:
     return request_id
 
 
+_LOOKUP_TRIES = 3
+_LOOKUP_PAUSE = 5
+
+
+def _start(ctx: ToolContext, path: str, body: Dict[str, Any], request_id: str) -> Dict[str, Any]:
+    """Send a confirmed start; when no answer comes back, look for the job it may have made.
+
+    GuestOS registers a job only after its checks, and two copies of one request
+    running at the same time are not deduplicated. So nothing is re-sent here.
+    """
+    try:
+        return ctx.client.post(path, body, {'Idempotency-Key': request_id},
+                               timeout=ctx.client.settings.start_timeout) or {}
+    except GuestOSError as e:
+        if not e.uncertain:
+            raise ToolError(str(e), e.as_dict()) from None
+        failure = e
+    for attempt in range(_LOOKUP_TRIES):
+        if attempt:
+            ctx.sleep(_LOOKUP_PAUSE)
+        try:
+            listed = ctx.client.get('/api/tasks', {'kind': 'all', 'limit': 100}) or {}
+        except GuestOSError:
+            continue
+        rows = [t for t in listed.get('tasks') or [] if t.get('request_id') == request_id]
+        if rows:
+            return {
+                'task_id': rows[0].get('id'),
+                'batch_id': rows[0].get('batch_id'),
+                'task_ids': [t.get('id') for t in rows],
+                'request_id': request_id,
+                'warnings': [f'{failure} The job was found by its request_id, so it did start. '
+                             'Do not start it again.'],
+            }
+    details = dict(failure.as_dict(), started='unknown', request_id=request_id)
+    details.pop('error', None)
+    raise ToolError(
+        f'{failure} It is not known whether the job started; no job with this request_id is '
+        'visible yet. Do not repeat the call now: GuestOS may still be working on it, and a '
+        'second copy could create a second VM. Wait 2 minutes, then look for the request_id with '
+        'guestos_list_jobs. If the job is there, wait for it. Only if it is not, repeat this call '
+        'with the same arguments and the same request_id.',
+        details,
+    )
+
+
 def _server_check(ctx: ToolContext, path: str, body: Dict[str, Any],
                   request_id: str) -> Dict[str, Any]:
     """Run the server's dry run: every check of a real start, nothing created.
@@ -444,7 +492,8 @@ def _server_check(ctx: ToolContext, path: str, body: Dict[str, Any],
     try:
         resp = ctx.client.request('POST', path, params={'dry_run': True},
                                   body=dict(body, dry_run=True, request_id=request_id),
-                                  headers={'Idempotency-Key': request_id}) or {}
+                                  headers={'Idempotency-Key': request_id},
+                                  timeout=ctx.client.settings.start_timeout) or {}
     except GuestOSError as e:
         if e.status is not None and 400 <= e.status < 500:
             details = {k: v for k, v in e.as_dict().items() if k != 'error'}
@@ -643,8 +692,7 @@ def start_windows(ctx: ToolContext, args: Dict[str, Any]) -> Any:
                         })
     request_id = _confirmed_request_id(args, tag)
     body['request_id'] = request_id
-    resp = _call(ctx.client.post, '/start_sysprep_workflow', body,
-                 {'Idempotency-Key': request_id}) or {}
+    resp = _start(ctx, '/start_sysprep_workflow', body, request_id)
     return _started(resp, request_id)
 
 
@@ -673,8 +721,7 @@ def start_linux(ctx: ToolContext, args: Dict[str, Any]) -> Any:
                         })
     request_id = _confirmed_request_id(args, tag)
     body['request_id'] = request_id
-    resp = _call(ctx.client.post, '/start_linux_cloudinit_workflow', body,
-                 {'Idempotency-Key': request_id}) or {}
+    resp = _start(ctx, '/start_linux_cloudinit_workflow', body, request_id)
     return _started(resp, request_id)
 
 
@@ -746,9 +793,8 @@ def start_windows_batch(ctx: ToolContext, args: Dict[str, Any]) -> Any:
                             'warnings': warnings,
                         })
     request_id = _confirmed_request_id(args, tag)
-    resp = _call(ctx.client.post, '/start_sysprep_bulk_workflow',
-                 dict(plan, request_id=request_id),
-                 {'Idempotency-Key': request_id}) or {}
+    resp = _start(ctx, '/start_sysprep_bulk_workflow', dict(plan, request_id=request_id),
+                  request_id)
     out = {
         'created': not resp.get('idempotent_replay', False),
         'batch_id': resp.get('batch_id'),
