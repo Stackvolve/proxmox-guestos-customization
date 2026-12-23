@@ -71,22 +71,47 @@ def _decoded(command):
     return base64.b64decode(re.search(r'-EncodedCommand (\S+)', command)[1]).decode('utf-16-le')
 
 
-@pytest.mark.parametrize(
-    'out, state',
-    [('GUESTOS_FILE complete\r\n', 'complete'), ('GUESTOS_FILE held', 'held'), ('GUESTOS_FILE other', 'other'), ('', None), (Exception('got timeout'), None)],
-)
-def test_the_guest_compares_a_hash(monkeypatch, out, state):
-    ran = []
+def _answer(content, handle):
+    """A guest that holds ``content``: it answers as the script on it would."""
 
     def _once(vmid, command):
-        ran.append(_decoded(command))
+        script = _decoded(command)
+        assert PATH in script
+        salt = base64.b64decode(re.search(r"FromBase64String\('([^']+)'\), (\d+)", script)[1])
+        value = hashlib.pbkdf2_hmac('sha1', content, salt, px._FILE_CHECK_ROUNDS, 20).hex().upper()
+        return f'GUESTOS_FILE {value} {handle}\r\n'
+
+    return _once
+
+
+@pytest.mark.parametrize(
+    'content, handle, state',
+    [(b'abc', 'free', 'complete'), (b'abc', 'held', 'held'), (b'ab', 'free', 'other'), (b'', 'held', 'other')],
+)
+def test_the_guest_compares_the_content(monkeypatch, content, handle, state):
+    monkeypatch.setattr(px, '_run_command_in_guest_once', _answer(content, handle))
+    assert px._guest_file_state(155, b'abc', PATH) == state
+
+
+@pytest.mark.parametrize('out, state', [('GUESTOS_FILE none\r\n', 'other'), ('', None), (Exception('got timeout'), None)])
+def test_a_missing_file_and_no_answer(monkeypatch, out, state):
+    def _once(vmid, command):
         if isinstance(out, Exception):
             raise out
         return out
 
     monkeypatch.setattr(px, '_run_command_in_guest_once', _once)
     assert px._guest_file_state(155, b'abc', PATH) == state
-    assert hashlib.sha256(b'abc').hexdigest() in ran[0] and PATH in ran[0]
+
+
+def test_the_command_says_nothing_about_the_content(monkeypatch):
+    # qemu-ga writes its commands to the event log, and the files hold passwords.
+    ran = []
+    monkeypatch.setattr(px, '_run_command_in_guest_once', lambda v, c: ran.append(_decoded(c)) or '')
+    monkeypatch.setattr(px.os, 'urandom', lambda n: b'0' * n)
+    px._guest_file_state(155, b'one', PATH)
+    px._guest_file_state(155, b'two', PATH)
+    assert ran[0] == ran[1]
 
 
 def test_unlocking_a_file_does_not_end_its_own_process(monkeypatch):

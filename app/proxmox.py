@@ -6,6 +6,7 @@ import time
 import uuid
 import re
 import logging
+import os
 import contextvars
 from contextlib import contextmanager
 
@@ -1746,24 +1747,34 @@ def _agent_file_write(vmid, raw, file_path, retries=8, retry_delay=15, held_ok=F
     raise last_err
 
 
+_FILE_CHECK_ROUNDS = 20000
+
+
 def _guest_file_state(vmid, raw, file_path):
     """What ``file_path`` holds in a Windows guest, compared with ``raw``.
 
     ``complete``: exactly ``raw``. ``held``: exactly ``raw``, but a process still
     has it open for writing (the handle qemu-ga keeps after a lost reply).
     ``other``: missing or different. ``None``: the guest did not say.
+
+    The files can hold passwords, and qemu-ga logs the commands it runs. So the
+    command carries a random salt only, and the guest answers with a slow salted
+    value, which it does not log.
     """
-    digest = hashlib.sha256(raw).hexdigest()
+    salt = os.urandom(16)
+    expected = hashlib.pbkdf2_hmac('sha1', bytes(raw), salt, _FILE_CHECK_ROUNDS, 20).hex()
     script = (
-        f"$p = '{file_path}'; $s = 'other'; "
+        f"$p = '{file_path}'; $s = 'none'; "
         "try { "
         "$f = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite'); "
-        "try { $h = [BitConverter]::ToString("
-        "[Security.Cryptography.SHA256]::Create().ComputeHash($f)).Replace('-', '') } "
+        "try { $b = [byte[]]::new($f.Length); $n = 0; "
+        "while ($n -lt $b.Length) { $r = $f.Read($b, $n, $b.Length - $n); if ($r -le 0) { break }; $n += $r } } "
         "finally { $f.Close() }; "
-        f"if ($h -eq '{digest}') {{ "
-        "try { [IO.File]::Open($p, 'Open', 'Read', 'Read').Close(); $s = 'complete' } "
-        "catch { $s = 'held' } } "
+        f"$k = [Security.Cryptography.Rfc2898DeriveBytes]::new($b, [Convert]::FromBase64String("
+        f"'{base64.b64encode(salt).decode('ascii')}'), {_FILE_CHECK_ROUNDS}); "
+        "$h = [BitConverter]::ToString($k.GetBytes(20)).Replace('-', ''); "
+        "try { [IO.File]::Open($p, 'Open', 'Read', 'Read').Close(); $s = $h + ' free' } "
+        "catch { $s = $h + ' held' } "
         "} catch { }; "
         "Write-Output ('GUESTOS_FILE ' + $s)"
     )
@@ -1774,8 +1785,12 @@ def _guest_file_state(vmid, raw, file_path):
     except Exception as e:  # noqa: BLE001
         logging.info('VM %s: %s not checked after a failed write: %s', vmid, file_path, e)
         return None
-    found = re.search(r'GUESTOS_FILE (complete|held|other)', out)
-    return found[1] if found else None
+    found = re.search(r'GUESTOS_FILE (?:none|([0-9A-F]{40}) (free|held))', out)
+    if not found:
+        return None
+    if (found[1] or '').lower() != expected:
+        return 'other'
+    return 'held' if found[2] == 'held' else 'complete'
 
 
 def _guest_file_arrived(vmid, raw, file_path, held_ok):
