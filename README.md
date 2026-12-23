@@ -130,7 +130,7 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 | [docs/TLS_PRODUCTION.md](docs/TLS_PRODUCTION.md) | Trusted TLS / `PROXMOX_VERIFY_SSL` |
 | [docs/PDM_INTEGRATION.md](docs/PDM_INTEGRATION.md) | Machine API + PDM + lab notes |
 | [docs/openapi.yaml](docs/openapi.yaml) | Start / bulk / limits API schema |
-| [docs/CHANGE_CONTRACT.md](docs/CHANGE_CONTRACT.md) | Run GuestOS from a change process: idempotency key, `change_ref` (ticket or PR) on every job, dry run, signed completion callback |
+| [docs/CHANGE_CONTRACT.md](docs/CHANGE_CONTRACT.md) | Run GuestOS from a change process: idempotency key, `change_ref` (ticket or PR) on every job, dry run, signed completion callback, resource pool |
 | [docs/FAILURE_RUNBOOK.md](docs/FAILURE_RUNBOOK.md) | Failure triage + limit saturation |
 | [docs/VMWARE_GAP_ANALYSIS.md](docs/VMWARE_GAP_ANALYSIS.md) | Security + functionality assessment vs vSphere Customization Spec |
 | [docs/AD_VALIDATION.md](docs/AD_VALIDATION.md) | AD join layers, profiles, lab smoke notes |
@@ -250,6 +250,7 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | Variable | Default | Notes |
 |----------|---------|--------|
 | `PRIMARY_BRIDGE` | `vmbr0` | Bridge for cloned VM NICs — set explicitly to match your cluster |
+| `PROXMOX_POOL` | empty | Resource pool for clones whose start names no `pool`. Lets the PVE account have rights on that pool only ([how](docs/INSTALL.md#least-privilege-with-a-resource-pool)) |
 
 ### Required for Docker Compose HTTPS (recommended deploy)
 

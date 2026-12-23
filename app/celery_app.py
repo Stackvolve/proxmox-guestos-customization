@@ -338,6 +338,7 @@ def sysprep_workflow_task(self, task_id, data):
                     data['bridge'],
                     data.get('vlan'),
                     nics=_clone_nics_arg(data),
+                    pool=data.get('pool'),
                 )
                 new_vmid = clone_result['vmid']
                 update_task_progress(
@@ -776,6 +777,7 @@ def linux_cloudinit_workflow_task(self, task_id, data):
                     data.get('vlan'),
                     nics=clone_nic_list(data),
                     os_family='linux',
+                    pool=data.get('pool'),
                 )
                 new_vmid = clone_result['vmid']
                 update_task_progress(
@@ -1025,6 +1027,7 @@ def appliance_workflow_task(self, task_id, data):
                     None,
                     nics=clone_nic_list(data),
                     os_family='appliance',
+                    pool=data.get('pool'),
                 )
                 new_vmid = clone_result['vmid']
                 update_task_progress(

@@ -199,6 +199,69 @@ Exact labels can vary slightly by Proxmox version; map them in
 **Datacenter → Permissions → Roles**. If clone works but Sysprep never starts,
 the usual gap is **guest agent file-write / exec**.
 
+#### Least privilege with a resource pool
+
+By default a clone joins no pool, so the API user needs `VM.Allocate` on `/vms`,
+and with it rights on every VM. With a **pool**, Proxmox creates the VM inside
+the pool, and the account needs VM rights only there. Outside the pool it can
+view and clone the template, and cannot see, change or delete any other VM.
+
+Send `pool` in the start request, or set `PROXMOX_POOL` as the default for
+requests without one ([CHANGE_CONTRACT.md](CHANGE_CONTRACT.md#resource-pool)).
+
+What Proxmox checks for a clone into a pool:
+
+| Path | Privileges | Why |
+|------|------------|-----|
+| `/vms/<template>` | `VM.Clone`, `VM.Audit` | Clone the template, and read its config first |
+| `/pool/<pool>` | `VM.Allocate` | Create the VM in the pool (replaces `VM.Allocate` on `/vms`) |
+| `/pool/<pool>` | `Pool.Audit` | GuestOS checks that the pool exists before it starts |
+| `/pool/<pool>` | `VM.Audit`, `VM.Config.*`, `VM.PowerMgmt`, `VM.GuestAgent.*` (listed below) | Customize the new VM: pool members inherit these |
+| `/storage/<storage>` | `Datastore.AllocateSpace` | Every storage that holds a disk of the template; also covers the storage % check |
+| `/sdn/zones/localnetwork/<bridge>` | `SDN.Use` | The bridge of the new VM **and** every bridge the template's own NICs use |
+
+For an SDN VNet, use its zone instead of `localnetwork`. To allow one VLAN only,
+use `/sdn/zones/localnetwork/<bridge>/<vlan>`. The template's NICs then need a
+VLAN the account may use too, because Proxmox checks them when it clones.
+
+Example for Proxmox VE 9: template `9000`, storage `local-lvm`, bridge `vmbr0`,
+and a pool `tests`. Run it as root on a cluster node:
+
+```bash
+pveum pool add tests --comment "VMs built by GuestOS tests"
+pveum user add guestos-tests@pve --comment "GuestOS, pool tests only"
+pveum passwd guestos-tests@pve
+
+pveum role add GuestOSPool --privs "Pool.Audit VM.Allocate VM.Audit VM.Config.CDROM VM.Config.CPU VM.Config.Cloudinit VM.Config.Disk VM.Config.Memory VM.Config.Network VM.Config.Options VM.PowerMgmt VM.GuestAgent.Audit VM.GuestAgent.Unrestricted"
+
+pveum acl modify /pool/tests --users guestos-tests@pve --roles GuestOSPool
+pveum acl modify /vms/9000 --users guestos-tests@pve --roles PVETemplateUser
+pveum acl modify /storage/local-lvm --users guestos-tests@pve --roles PVEDatastoreUser
+pveum acl modify /sdn/zones/localnetwork/vmbr0 --users guestos-tests@pve --roles PVESDNUser
+
+pveum user permissions guestos-tests@pve
+```
+
+- `PVETemplateUser`, `PVEDatastoreUser` and `PVESDNUser` are built-in roles.
+- The last command prints what the account can do. Check that it has no
+  privileges on `/` or `/vms`. Rights there, also through a group, would reach
+  all VMs again.
+- Keep templates out of the pool. `GuestOSPool` can change and delete its members.
+- Rights on `/pool/tests` also apply to nested pools such as `tests/web`.
+- Proxmox VE 8 has no `VM.GuestAgent.*` privileges: use `VM.Monitor` there.
+
+**Two separate accounts, for example tests and production:** repeat the example
+with a second pool and user. One GuestOS can use both: put the second account
+into `PVE_REMOTES_JSON` as a named remote with the same `host`, and send its
+`remote_id` and `pool` with the start. If a caller mixes them up, nothing is
+built in the wrong place: GuestOS refuses a pool the account cannot see, and
+Proxmox refuses a clone without a pool. `PROXMOX_POOL` applies to every remote.
+
+Sources: the permission list of each call in the
+[Proxmox VE API viewer](https://pve.proxmox.com/pve-docs/api-viewer/) (`POST
+/nodes/{node}/qemu/{vmid}/clone`, `GET /pools`) and
+[User Management](https://pve.proxmox.com/pve-docs/chapter-pveum.html).
+
 #### What you do *not* need
 
 - Full Datacenter Administrator / `root@pam` for normal operation  
@@ -240,6 +303,7 @@ Minimum production-oriented settings:
 | `PROXMOX_HOST` / `USER` / `PASSWORD` | Real cluster API (user + password) |
 | `PROXMOX_VERIFY_SSL` | **`True`** with a trusted PVE cert (or install your CA into the containers) |
 | `PRIMARY_BRIDGE` | Bridge **or SDN VNet name** clones should land on (defaults to `vmbr0` if unset) |
+| `PROXMOX_POOL` | Optional. Resource pool for clones whose start names no `pool`. Must exist on every remote you use. See [Least privilege with a resource pool](#least-privilege-with-a-resource-pool) |
 | `BEHIND_REVERSE_PROXY` | **`True`** (Compose Caddy, or your own TLS proxy) |
 | `GUESTOS_TLS_HOST` | Public DNS name operators type in the browser |
 | `GUESTOS_API_TOKEN` | Long random; shared only with PDM `guestos.cfg` |

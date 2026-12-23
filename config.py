@@ -97,6 +97,10 @@ except json.JSONDecodeError:
 # Network Configuration
 PRIMARY_BRIDGE = os.environ.get('PRIMARY_BRIDGE', 'vmbr0')
 
+# Optional Proxmox resource pool for clones whose start names no ``pool``.
+# Empty (default): clones join no pool. See docs/INSTALL.md (resource pool).
+PROXMOX_POOL = (os.environ.get('PROXMOX_POOL') or '').strip()
+
 # Secret key for session management. Required: without it Flask sessions and
 # CSRF tokens are insecure, so fail fast rather than starting up with None.
 SECRET_KEY = os.environ.get('SECRET_KEY')

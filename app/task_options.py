@@ -26,6 +26,7 @@ def build_task_options(data: dict | None) -> dict:
 
     _set('network_mode', (raw.get('network_mode') or '').strip().lower() or None)
     _set('bridge', (raw.get('bridge') or '').strip() or None)
+    _set('pool', (raw.get('pool') or '').strip() or None)
     vlan = raw.get('vlan')
     if vlan not in (None, '', 'None'):
         try:

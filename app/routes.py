@@ -8,6 +8,7 @@ from app.proxmox import (
     require_windows_guest,
     require_sysprep_template,
     require_linux_template,
+    require_pool,
     require_sysprep_existing_target,
     is_proxmox_template,
     use_pve_override,
@@ -46,7 +47,7 @@ from app.provision_limits import (
 )
 from app.bulk_validate import validate_bulk_items
 from app.admin_secrets import resolve_admin_password
-from app.validators import ValidationError
+from app.validators import ValidationError, is_blank, validate_pool
 from app.util import public_error_text
 from app.extensions import registry as extensions
 from app.auth import requires
@@ -307,7 +308,7 @@ def _admit_domain_directory_checks(data):
 _REQUEST_ID_MAX = 64
 # What callers can rely on (docs/CHANGE_CONTRACT.md). ``features`` only grows
 # within one ``version``.
-CHANGE_CONTRACT = {'version': 1, 'features': ['idempotency_key', 'change_ref', 'dry_run']}
+CHANGE_CONTRACT = {'version': 1, 'features': ['idempotency_key', 'change_ref', 'dry_run', 'pool']}
 _CHANGE_REF_MAX = 128
 _CHANGE_REF_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/#-]*$')
 
@@ -330,6 +331,28 @@ def _change_ref_from_request(data):
         )
         return None, _json_field_error(msg, change_ref=msg)
     return change_ref, None
+
+
+def _resolve_pool(data):
+    """Settle the Proxmox resource pool of one start (docs/CHANGE_CONTRACT.md).
+
+    The request's ``pool`` wins over ``PROXMOX_POOL``. Afterwards ``data['pool']``
+    is a pool that Proxmox lists, or absent when neither is set. Call it inside
+    ``use_pve_override``. Returns the 400 response for a pool that cannot be used,
+    else None.
+    """
+    source = ''
+    try:
+        pool = validate_pool(data.pop('pool', None))
+        if not pool:
+            source = ' This is the server default from PROXMOX_POOL.'
+            pool = validate_pool(app.config.get('PROXMOX_POOL'))
+        if pool:
+            data['pool'] = require_pool(pool)
+    except ValueError as e:
+        msg = public_error_text(e) + source
+        return _json_field_error(msg, pool=msg)
+    return None
 
 
 def _callback_url_from_request(data):
@@ -1170,6 +1193,9 @@ def start_sysprep_workflow():
             require_sysprep_template(template_vmid)
         except ValueError as e:
             return jsonify({'error': public_error_text(e, fallback='Invalid template.')}), 400
+        err = _resolve_pool(data)
+        if err:
+            return err
         ok_admit, admit_result, _family, _caps = _admit_resource_and_quota(
             data, template_vmid, extra_items=1
         )
@@ -1292,6 +1318,12 @@ def start_appliance_workflow():
         try:
             if not is_proxmox_template(template_vmid):
                 raise ValueError('The firewall source must be a template.')
+        except ValueError as e:
+            return _json_field_error(public_error_text(e, fallback='Invalid appliance request.'))
+        err = _resolve_pool(data)
+        if err:
+            return err
+        try:
             prepare_appliance_payload(data)
             validate_resource_caps(data, 'linux')
             check_daily_quota(extra_items=1)
@@ -1382,6 +1414,9 @@ def start_linux_cloudinit_workflow():
             require_linux_template(template_vmid)
         except ValueError as e:
             return jsonify({'error': public_error_text(e, fallback='Invalid template.')}), 400
+        err = _resolve_pool(data)
+        if err:
+            return err
         try:
             prepare_linux_payload(data)
             caps = validate_resource_caps(data, 'linux')
@@ -1467,6 +1502,9 @@ def _bulk_item_admit(shared, item):
 
     data = dict(shared)
     data.update(item or {})
+    # A blank pool on an item means "not set", so the shared one still applies.
+    if is_blank(data.get('pool')):
+        data['pool'] = shared.get('pool')
     if not (data.get('hostname') or '').strip():
         return None, 'hostname is required.'
     ok, err = resolve_domain_join_from_request(data, apply_network=False)
@@ -1491,6 +1529,9 @@ def _bulk_item_admit(shared, item):
             require_sysprep_template(tvmid)
         except ValueError as e:
             return None, public_error_text(e, fallback='Invalid template.')
+        err = _resolve_pool(data)
+        if err:
+            return None, _error_text(err)
     if not (data.get('bridge') or '').strip():
         data['bridge'] = app.config.get('PRIMARY_BRIDGE') or 'vmbr0'
     data.pop('_pve', None)
@@ -1625,6 +1666,11 @@ def start_sysprep_bulk_workflow():
                 _admit_domain_directory_checks(shared)
             except ValidationError as e:
                 return _json_field_error(public_error_text(e), dns_servers=public_error_text(e))
+        if any(is_blank(item.get('pool')) for item in items):
+            # Items without their own pool share this one, so refuse the whole batch.
+            err = _resolve_pool(shared)
+            if err:
+                return err
 
     if dry_run:
         results = []

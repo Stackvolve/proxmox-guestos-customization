@@ -9,6 +9,7 @@ Batch-specific controls and limits are in [BULK_PROVISIONING.md](BULK_PROVISIONI
 | Symptom | Likely cause | First checks |
 |---------|--------------|--------------|
 | Task `FAILURE` early (“Invalid sysprep input”) | Bad hostname/IP/domain/`manage_disks` | Task message; Server name/tag for disks |
+| Start refused: “Proxmox pool … does not exist, or the GuestOS account cannot see it” | Wrong or deleted pool, or no `Pool.Audit` on it | `pool` in the request or `PROXMOX_POOL` (the message says which); `pvesh get /pools`; ACL on `/pool/<pool>` — see [INSTALL.md](INSTALL.md#least-privilege-with-a-resource-pool) |
 | Stuck ~60–85% “Waiting for QEMU Guest Agent” | Guest agent / first-boot loop | Console on clone; QGA package; template health |
 | Long wait at ~60% “Windows pending reboot; waiting”, then “restarting once before Sysprep” | Template captured with a reboot pending or servicing unfinished (`SYSPREP_READINESS=probe`) | Expected, not a failure: the clone finishes servicing and restarts once. To remove the wait, boot the template, install updates and reboot until no reboot is pending, then convert back |
 | Stuck ~88–92% after Sysprep | Shutdown wait missed / hung generalize | Console; agent bounce; orphaned clone VMID in task; worker logs `[sysprep]:` + Panther probe lines |

@@ -2,7 +2,7 @@
 
 The change contract is a small, stable part of the GuestOS API for automation: a pipeline, a script or any other tool that starts jobs on someone's behalf. It makes retries safe, ties each job to the change that authorised it, lets the caller check a request first, and tells the caller when a job ends.
 
-The contract has four parts:
+The contract has five parts:
 
 | Part | What it gives the caller | Since |
 |---|---|---|
@@ -10,17 +10,18 @@ The contract has four parts:
 | Change reference | The ticket or pull request that authorised a job is stored on it, returned by the API and shown in the UI. | contract 1 |
 | Dry run | Check a start request without starting anything. | contract 1 |
 | Completion callback | A signed HTTP call when a job ends, so the caller does not have to poll. Off until the operator configures it. | contract 1 |
+| Resource pool | The VM is created inside a Proxmox resource pool, so each caller's account can be limited to its own pool. | contract 1 |
 
 A caller can check which parts a server offers with `GET /api/version`:
 
 ```json
 {
-  "version": "2.11.0",
-  "change_contract": {"version": 1, "features": ["idempotency_key", "change_ref", "dry_run"]}
+  "version": "...",
+  "change_contract": {"version": 1, "features": ["idempotency_key", "change_ref", "dry_run", "pool"]}
 }
 ```
 
-`features` only grows within one contract version. A caller should check for the feature it needs, not for a GuestOS version. `completion_callback` is listed only when the server has callbacks configured.
+`features` only grows within one contract version. A caller should check for the feature it needs, not for a GuestOS version. This matters most for `pool`: a server without that feature ignores the field and builds the VM outside any pool. `completion_callback` is listed only when the server has callbacks configured.
 
 ## Idempotency key
 
@@ -88,6 +89,25 @@ Add `?dry_run=true` to the URL, or `"dry_run": true` to the body, on any start e
 - **Retries:** if the idempotency key already started a job, the dry run returns `would_start: false`, `idempotent_replay: true` and the existing `task_id` (or `batch_id`), because that is what a real start would do.
 - **Batches:** send `dry_run` at the top level, not in `shared` or an item. The answer lists every item with `would_start` and, for a rejected item, `error`, plus `accepted_count` and `rejected_count`. A real start rejects exactly the same items.
 - **Permission:** a dry run needs the same `task.start` permission as a start.
+
+## Resource pool
+
+Send `pool` in the JSON body of a start to create the VM in that Proxmox resource pool:
+
+```json
+{"template_vmid": 9001, "hostname": "web-01", "pool": "tests", ...}
+```
+
+- **In the pool from the start.** The pool is part of the clone call, not a later step. A Proxmox account with rights only on the pool can therefore build the VM, and cannot touch VMs outside it. [INSTALL.md](INSTALL.md#least-privilege-with-a-resource-pool) lists the exact rights.
+- **Optional.** Without `pool`, the server default `PROXMOX_POOL` applies. A blank value counts as not sent, so a caller cannot opt out of the default. With neither set, the VM joins no pool, as before.
+- **Where it is accepted:** the Windows, Linux, appliance and batch starts, and their dry runs. In a batch, send it in `shared`, in an item, or both; the item wins.
+- **Format:** letters, digits, `.`, `_` and `-`. Nested pools use `/`, at most three levels: `lab/tests`. The name is case-sensitive.
+- **Refused with 400 and `errors.pool`:** an invalid name, or a pool that does not exist or that the account cannot see. Proxmox does not tell these last two apart. In a batch, an unusable shared or default pool refuses the whole batch if any item uses it; an unusable pool on one item rejects only that item.
+- **If Proxmox does not answer** the check, the start returns 503 with `code: "proxmox_unavailable"`, as for the template.
+- **Retries:** a repeat with a used idempotency key returns the first job without looking at `pool`. The VM stays in the pool of the first request.
+- **Where you see it:** `options.pool` in the dry run answer and on each job.
+
+If the pool is deleted between the start and the clone, Proxmox refuses the clone and the job fails. The VM is never built outside the pool instead.
 
 ## Completion callback
 
