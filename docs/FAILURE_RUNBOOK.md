@@ -92,6 +92,14 @@ Task API progress alone previously looked silent in ``docker compose logs``.
 
 1. Open the clone console (VMID on the task / PDM GuestOS tab).
 2. Confirm QEMU Guest Agent is running inside Windows.
+   - `got timeout` followed by `arrived complete although the agent reported a
+     failure` in the worker log means that the agent did the work and only its
+     reply was lost. GuestOS carries on by itself.
+   - Many of these in one job point to an old VirtIO Serial driver or guest agent
+     in the template (seen with qemu-ga 109.1.0 and driver 100.100.104.27100).
+     Install current virtio-win guest tools in the template.
+   - If the service runs but never answers, restart it from the console:
+     `Stop-Service QEMU-GA -Force`, wait five seconds, `Start-Service QEMU-GA`.
 3. If OOBE is stuck on **Enter product key** on a **volume-license** Server image
    (common on Server 2022/2025 VL), GuestOS should inject a Microsoft GVLK into
    unattend specialize when no `product_key` was provided. Re-run on a build that

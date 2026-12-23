@@ -107,10 +107,7 @@ def test_restart_command_runs_outside_the_agent():
     assert len(px._qga_restart_command()) < 16000
 
 
-@pytest.mark.parametrize('result', [Exception('exit code 1'), 'something else'])
-def test_restart_falls_back_to_direct_restart_when_task_did_not_start(env, monkeypatch, result):
-    env['once_result'] = result
-    env['agent'].ping_fail_after = 10**6  # agent never drops by itself
+def _slow_clock(monkeypatch):
     clock = {'t': 0.0}
 
     def _time():
@@ -118,9 +115,45 @@ def test_restart_falls_back_to_direct_restart_when_task_did_not_start(env, monke
         return clock['t']
 
     monkeypatch.setattr(px.time, 'time', _time)
+
+
+@pytest.mark.parametrize('result', [Exception('exit code 1'), 'something else'])
+def test_restart_is_scheduled_again_when_the_task_did_not_start(env, monkeypatch, result):
+    env['once_result'] = result
+    env['agent'].ping_fail_after = 10**6  # agent never drops by itself
+    monkeypatch.setattr(px, '_qga_process_age', lambda vmid: 5000)
+    _slow_clock(monkeypatch)
     px._restart_qemu_guest_agent(136)
-    assert env['agent'].exec_cmds == [px._qga_legacy_restart_command()]
+    assert env['once'] == [px._qga_restart_command()] * 2
+    assert env['agent'].exec_cmds == []  # never a restart by the agent's own child
     assert len(env['waits']) == 1
+
+
+def test_restart_that_passed_unseen_is_not_repeated(env, monkeypatch):
+    # VMID 155: the reply timed out, and the agent was back before the first ping.
+    env['once_result'] = Exception("qga command 'guest-exec-status' failed - got timeout")
+    env['agent'].ping_fail_after = 10**6
+    monkeypatch.setattr(px, '_qga_process_age', lambda vmid: 12)
+    _slow_clock(monkeypatch)
+    px._restart_qemu_guest_agent(155)
+    assert len(env['once']) == 1 and env['agent'].exec_cmds == []
+
+
+@pytest.mark.parametrize('age', [None, -28800])
+def test_an_unknown_agent_age_does_not_count_as_a_restart(env, monkeypatch, age):
+    env['once_result'] = Exception('got timeout')
+    env['agent'].ping_fail_after = 10**6
+    monkeypatch.setattr(px, '_qga_process_age', lambda vmid: age)
+    _slow_clock(monkeypatch)
+    px._restart_qemu_guest_agent(155)
+    assert len(env['once']) == 2
+
+
+@pytest.mark.parametrize('out, age', [('GUESTOS_QGA_AGE 12\r\n', 12), ('GUESTOS_QGA_AGE -5', -5), ('', None), (Exception('got timeout'), None)])
+def test_qga_process_age(env, out, age):
+    env['once_result'] = out
+    assert px._qga_process_age(155) == age
+    assert 'QEMU-GA' in _decode_encoded_command(env['once'][0])
 
 
 def test_restart_no_fallback_when_exec_timed_out_but_agent_dropped(env):

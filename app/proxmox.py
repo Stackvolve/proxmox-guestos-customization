@@ -1706,8 +1706,11 @@ def _agent_file_write_once(vmid, raw, file_path):
     endpoint.post(file=file_path, content=raw.decode('latin-1'))
 
 
-def _agent_file_write(vmid, raw, file_path, retries=8, retry_delay=15):
-    """Write via ``agent/file-write`` with transient-agent retries."""
+def _agent_file_write(vmid, raw, file_path, retries=8, retry_delay=15, held_ok=False):
+    """Write via ``agent/file-write`` with transient-agent retries.
+
+    After a transient failure the file is checked before it is sent again.
+    """
     last_err = None
     for attempt in range(1, retries + 1):
         try:
@@ -1738,7 +1741,54 @@ def _agent_file_write(vmid, raw, file_path, retries=8, retry_delay=15):
             except Exception as wait_err:
                 logging.warning(f"Re-wait for guest agent on VM {vmid}: {wait_err}")
                 time.sleep(retry_delay)
+            if _guest_file_arrived(vmid, raw, file_path, held_ok):
+                return
     raise last_err
+
+
+def _guest_file_state(vmid, raw, file_path):
+    """What ``file_path`` holds in a Windows guest, compared with ``raw``.
+
+    ``complete``: exactly ``raw``. ``held``: exactly ``raw``, but a process still
+    has it open for writing (the handle qemu-ga keeps after a lost reply).
+    ``other``: missing or different. ``None``: the guest did not say.
+    """
+    digest = hashlib.sha256(raw).hexdigest()
+    script = (
+        f"$p = '{file_path}'; $s = 'other'; "
+        "try { "
+        "$f = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite'); "
+        "try { $h = [BitConverter]::ToString("
+        "[Security.Cryptography.SHA256]::Create().ComputeHash($f)).Replace('-', '') } "
+        "finally { $f.Close() }; "
+        f"if ($h -eq '{digest}') {{ "
+        "try { [IO.File]::Open($p, 'Open', 'Read', 'Read').Close(); $s = 'complete' } "
+        "catch { $s = 'held' } } "
+        "} catch { }; "
+        "Write-Output ('GUESTOS_FILE ' + $s)"
+    )
+    try:
+        out = _run_command_in_guest_once(
+            vmid, f'powershell.exe -NoProfile -NonInteractive -EncodedCommand {_ps_encoded(script)}'
+        ) or ''
+    except Exception as e:  # noqa: BLE001
+        logging.info('VM %s: %s not checked after a failed write: %s', vmid, file_path, e)
+        return None
+    found = re.search(r'GUESTOS_FILE (complete|held|other)', out)
+    return found[1] if found else None
+
+
+def _guest_file_arrived(vmid, raw, file_path, held_ok):
+    """True when a write that reported a failure did reach the guest.
+
+    qemu-ga often does the work and only its reply is lost. Writing the file
+    again then hits the handle it kept, and costs an agent restart.
+    """
+    state = _guest_file_state(vmid, raw, file_path)
+    if state == 'complete' or (held_ok and state == 'held'):
+        logging.info('VM %s: %s arrived complete although the agent reported a failure', vmid, file_path)
+        return True
+    return False
 
 
 def _is_share_violation(exc):
@@ -1780,6 +1830,8 @@ def _unlock_guest_path(vmid, file_path):
         "Unregister-ScheduledTask -TaskName 'GuestOS-Setup' -Confirm:$false; "
         f"$leaf='{leaf}'; "
         "Get-CimInstance Win32_Process | Where-Object { "
+        # This command names the file too: without the PID check it ends itself.
+        "  $_.ProcessId -ne $PID -and "
         "  $_.Name -match 'powershell|pwsh|cmd|wscript|cscript' -and $_.CommandLine "
         "  -and $_.CommandLine -like ('*'+$leaf+'*') "
         "} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; "
@@ -1849,12 +1901,22 @@ def _qga_restart_command():
     )
 
 
-def _qga_legacy_restart_command():
-    # ``start`` treats the first quoted argument as a window title.
-    return (
-        'cmd.exe /c start /b "" powershell.exe -NoProfile -WindowStyle Hidden '
-        '-Command "Restart-Service -Name QEMU-GA -Force"'
+def _qga_process_age(vmid):
+    """Seconds since qemu-ga started in the guest, or None when the guest does not say."""
+    script = (
+        "$p = (Get-CimInstance Win32_Service -Filter \"Name='QEMU-GA'\").ProcessId; "
+        "Write-Output ('GUESTOS_QGA_AGE ' + "
+        "[int]((Get-Date) - (Get-Process -Id $p).StartTime).TotalSeconds)"
     )
+    try:
+        out = _run_command_in_guest_once(
+            vmid, f'powershell.exe -NoProfile -NonInteractive -EncodedCommand {_ps_encoded(script)}'
+        ) or ''
+    except Exception as e:  # noqa: BLE001
+        logging.info('VM %s: qemu-ga start time not read: %s', vmid, e)
+        return None
+    found = re.search(r'GUESTOS_QGA_AGE (-?\d+)', out)
+    return int(found[1]) if found else None
 
 
 def _wait_for_agent_drop(proxmox, node, vmid, timeout=25, poll=2):
@@ -1879,7 +1941,10 @@ def _restart_qemu_guest_agent(vmid):
     The restart runs in a one-off SYSTEM scheduled task. Launching
     ``Restart-Service`` through the agent itself (the old way) raced: stopping
     the service could kill that process before it started the service again,
-    leaving the guest with no agent at all (seen on Win11, VMID 136).
+    leaving the guest with no agent at all (seen on Win11, VMID 136). It also
+    starts the new agent within a second, before the virtio-serial port is
+    released: the service runs, but answers nothing (Server 2022, VMID 155).
+    So there is no fallback to it: the task is scheduled a second time instead.
     """
     proxmox = get_proxmox_api()
     node = _get_vm_node(vmid)
@@ -1888,25 +1953,29 @@ def _restart_qemu_guest_agent(vmid):
     logging.warning(
         'VM %s: restarting QEMU guest agent to release a locked file', vmid,
     )
-    scheduled = False
-    try:
-        out = _run_command_in_guest_once(vmid, _qga_restart_command()) or ''
-        scheduled = 'GUESTOS_QGA_RESTART scheduled' in out
-        if not scheduled:
-            logging.warning('VM %s: qemu-ga restart task: unexpected output %r',
-                            vmid, out.strip()[:200])
-    except Exception as e:  # noqa: BLE001
-        # A busy agent can time out on guest-exec yet still run the command;
-        # the task may already be restarting it.
-        logging.warning('VM %s: scheduling qemu-ga restart: %s', vmid, e)
-    dropped = _wait_for_agent_drop(proxmox, node, vmid)
-    if not scheduled and not dropped:
-        logging.warning('VM %s: qemu-ga restart task did not start; using direct restart', vmid)
+    began = time.time()
+    for attempt in (1, 2):
+        scheduled = False
         try:
-            proxmox.nodes(node).qemu(vmid).agent.exec.post(command=_qga_legacy_restart_command())
+            out = _run_command_in_guest_once(vmid, _qga_restart_command()) or ''
+            scheduled = 'GUESTOS_QGA_RESTART scheduled' in out
+            if not scheduled:
+                logging.warning('VM %s: qemu-ga restart task: unexpected output %r',
+                                vmid, out.strip()[:200])
         except Exception as e:  # noqa: BLE001
-            logging.warning('VM %s: direct qemu-ga restart: %s', vmid, e)
+            # A busy agent can time out on guest-exec yet still run the command;
+            # the task may already be restarting it.
+            logging.warning('VM %s: scheduling qemu-ga restart: %s', vmid, e)
         dropped = _wait_for_agent_drop(proxmox, node, vmid)
+        if scheduled or dropped:
+            break
+        # The whole restart can pass while the reply above is timing out.
+        age = _qga_process_age(vmid)
+        if age is not None and 0 <= age <= time.time() - began:
+            logging.info('VM %s: qemu-ga already restarted %ss ago', vmid, age)
+            break
+        if attempt == 1:
+            logging.warning('VM %s: qemu-ga restart task did not start; scheduling it again', vmid)
     if not dropped:
         logging.info('VM %s: qemu-ga did not visibly drop during restart', vmid)
     wait_for_guest_agent(vmid, timeout=120, stable_for=8, poll=4, drop_reset=24)
@@ -1953,7 +2022,7 @@ def _write_file_to_guest_via_exec_once(vmid, raw, file_path):
     )
 
 
-def _write_file_to_guest_via_exec(vmid, raw, file_path):
+def _write_file_to_guest_via_exec(vmid, raw, file_path, held_ok=False):
     """Fallback write with retries when the destination is locked."""
     last_err = None
     for attempt in range(1, 6):
@@ -1968,6 +2037,8 @@ def _write_file_to_guest_via_exec(vmid, raw, file_path):
                 'VM %s: guest file %s locked (attempt %s/5): %s',
                 vmid, file_path, attempt, e,
             )
+            if _guest_file_arrived(vmid, raw, file_path, held_ok):
+                return
             try:
                 _unlock_guest_path(vmid, file_path)
             except Exception as unlock_err:
@@ -1985,20 +2056,23 @@ def _write_file_to_guest_via_exec(vmid, raw, file_path):
     raise last_err
 
 
-def write_file_to_guest(vmid, content, file_path):
+def write_file_to_guest(vmid, content, file_path, *, held_ok=False):
     """Write a file into the guest via QEMU Guest Agent.
 
     Prefers native Proxmox ``agent/file-write`` (one QGA file transfer) over
     embedding base64 in ``guest-exec`` PowerShell — large ``setup.ps1`` payloads
     previously needed many Add-Content execs and overloaded the agent so the
     follow-up ReadAllBytes could not find the staged file.
+
+    ``held_ok``: the file is not used before the guest restarts, so a complete
+    file that qemu-ga still has open counts as written.
     """
     raw = content if isinstance(content, (bytes, bytearray)) else bytes(content)
     _ensure_guest_parent_dir(vmid, file_path)
 
     try:
         if len(raw) <= _FILE_WRITE_MAX:
-            _agent_file_write(vmid, raw, file_path)
+            _agent_file_write(vmid, raw, file_path, held_ok=held_ok)
             return
 
         # Oversized: write binary parts via file-write, then one small join exec.
@@ -2040,10 +2114,15 @@ def write_file_to_guest(vmid, content, file_path):
                 file_path,
                 e,
             )
+            # After an open that timed out nothing was written: no need to look.
+            if _is_share_violation(e) and _guest_file_arrived(vmid, raw, file_path, held_ok):
+                return
             try:
                 _restart_qemu_guest_agent(vmid)
+                if _is_share_violation(e) and _guest_file_arrived(vmid, raw, file_path, held_ok):
+                    return
                 if len(raw) <= _FILE_WRITE_MAX:
-                    _agent_file_write(vmid, raw, file_path)
+                    _agent_file_write(vmid, raw, file_path, held_ok=held_ok)
                     return
             except Exception as retry_err:
                 logging.warning(
@@ -2061,7 +2140,7 @@ def write_file_to_guest(vmid, content, file_path):
                 e,
             )
 
-    _write_file_to_guest_via_exec(vmid, raw, file_path)
+    _write_file_to_guest_via_exec(vmid, raw, file_path, held_ok)
 
 
 def run_command_in_guest(vmid, command, retries=8, retry_delay=15):
@@ -2101,8 +2180,16 @@ def run_command_in_guest(vmid, command, retries=8, retry_delay=15):
     raise last_err
 
 
+# How long a running command's status may stay unanswered.
+_EXEC_STATUS_SILENCE = 45
+
+
 def _run_command_in_guest_once(vmid, command):
-    """Single attempt to run a guest command via the QEMU Guest Agent."""
+    """Single attempt to run a guest command via the QEMU Guest Agent.
+
+    Once the command runs, a timed-out ``exec-status`` is asked again: running
+    the command a second time because one reply was lost does the work twice.
+    """
     proxmox = get_proxmox_api()
     node = _get_vm_node(vmid)
     if not node:
@@ -2112,8 +2199,25 @@ def _run_command_in_guest_once(vmid, command):
     pid = result['pid']
 
     missing_exitcode = 0
+    silent_since = None
     while True:
-        status = proxmox.nodes(node).qemu(vmid).agent('exec-status').get(pid=pid)
+        try:
+            status = proxmox.nodes(node).qemu(vmid).agent('exec-status').get(pid=pid)
+        except Exception as e:
+            if 'does not exist' in str(e).lower() and (silent_since is not None or missing_exitcode):
+                # qemu-ga forgets a finished command once it has reported it.
+                if missing_exitcode:
+                    raise Exception('Command exited without an exit code') from e
+                raise Exception(f'Guest agent lost the result of a command on VM {vmid}') from e
+            if not _is_transient_agent_error(e):
+                raise
+            now = time.time()
+            silent_since = now if silent_since is None else silent_since
+            if now - silent_since >= _EXEC_STATUS_SILENCE:
+                raise
+            time.sleep(2)
+            continue
+        silent_since = None
         finished, exitcode = _guest_exec_finished(status)
         if finished and exitcode is None:
             missing_exitcode += 1
