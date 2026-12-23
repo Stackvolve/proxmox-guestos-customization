@@ -48,6 +48,9 @@ ERROR_HINTS: Dict[str, str] = {
     'time_limit': 'The workflow hit its time limit. Check the clone console and worker health.',
     'stale': 'No progress for TASK_STALE_AFTER_SECONDS; the janitor marked the job failed. '
              'Usually a worker restart or a hung guest.',
+    'proxmox_unavailable': 'GuestOS could not read the template from Proxmox (connection or server '
+                           'problem, not a wrong template). Start again with a new request_id once '
+                           'Proxmox answers.',
     'secrets_stash': 'GuestOS could not stash secrets (Redis/database). Nothing was cloned.',
     'exception': 'Unexpected error in the workflow; check the worker logs.',
 }

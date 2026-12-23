@@ -1,6 +1,7 @@
 from flask import render_template, request, Response, redirect, url_for, json, jsonify, flash, make_response
 from app import app, db, celery, login_manager, csrf
 from app.proxmox import (
+    ProxmoxUnavailableError,
     get_template_vms,
     get_linux_template_vms,
     get_network_bridges,
@@ -77,6 +78,18 @@ def _json_field_error(message, **field_errors):
     if field_errors:
         payload['errors'] = field_errors
     return jsonify(payload), 400
+
+
+@app.errorhandler(ProxmoxUnavailableError)
+def _proxmox_unavailable_response(e):
+    """503: Proxmox gave no answer, so the request was neither accepted nor refused.
+
+    Start routes let the error pass through to here. Nothing is started, and a
+    claimed idempotency key is given back on the way (``releases_start_claim``).
+    """
+    resp = jsonify({'error': public_error_text(e), 'code': 'proxmox_unavailable'})
+    resp.headers['Retry-After'] = '10'
+    return resp, 503
 
 
 def _request_submitter():
@@ -675,7 +688,7 @@ def _reject_non_sysprep_template(template_vmid):
         return redirect(url_for('index'))
     try:
         require_sysprep_template(template_vmid)
-    except ValueError as e:
+    except (ValueError, ProxmoxUnavailableError) as e:
         flash(public_error_text(e))
         return redirect(url_for('index'))
     return None
@@ -688,7 +701,7 @@ def _reject_non_linux_template(template_vmid):
         return redirect(url_for('index'))
     try:
         require_linux_template(template_vmid)
-    except ValueError as e:
+    except (ValueError, ProxmoxUnavailableError) as e:
         flash(public_error_text(e))
         return redirect(url_for('index'))
     return None
@@ -1018,6 +1031,8 @@ def api_template_disks(vmid):
                     template_vmid=f'VM {vmid} is not a template.',
                 )
             return jsonify(inventory_vm_disks(vmid))
+    except ProxmoxUnavailableError:
+        raise
     except Exception as e:
         # Log only safe scalars — CodeQL treats path params / exception text as
         # user-controlled for py/log-injection even after string scrubbing.
@@ -2173,7 +2188,12 @@ def clone_form():
 def sysprep_existing_vm_form(vmid):
     """Disabled: in-place Sysprep risks production VMs. Templates → clone+Sysprep."""
     remote_id = (request.args.get('remote_id') or '').strip()
-    if is_proxmox_template(vmid):
+    try:
+        is_template = is_proxmox_template(vmid)
+    except ProxmoxUnavailableError as e:
+        flash(public_error_text(e))
+        return redirect(url_for('index'))
+    if is_template:
         flash(
             f'VMID {vmid} is a template. Starting Clone + Sysprep '
             '(golden image → clone → customize).'

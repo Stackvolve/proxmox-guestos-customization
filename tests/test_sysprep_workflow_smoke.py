@@ -125,6 +125,7 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
         return ['BC:24:11:00:11:22']
 
     monkeypatch.setattr(ca, 'require_windows_guest', _require_windows)
+    monkeypatch.setattr('app.proxmox.classify_windows_guest_family', lambda vmid: 'server')
     monkeypatch.setattr(ca, 'is_windows_server_template', lambda vmid: True)
     monkeypatch.setattr(ca, 'clone_vm', _clone)
     monkeypatch.setattr(ca, 'get_primary_mac_address', _mac)
@@ -299,6 +300,7 @@ def test_sysprep_workflow_api_enqueues_then_mocked_task_succeeds(client, app, mo
     """HTTP start + run the real task body with mocks (closest to PDM machine API)."""
     app.config['API_TOKENS'] = frozenset({'smoke-token'})
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    monkeypatch.setattr('app.routes.classify_windows_guest_family', lambda vmid: 'win11')
     monkeypatch.setattr('app.routes.require_windows_guest', lambda vmid, **kw: 'win11')
 
     captured = {}

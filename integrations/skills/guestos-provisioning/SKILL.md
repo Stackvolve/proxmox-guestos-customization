@@ -114,6 +114,7 @@ version:
 | Signal | Meaning | Tell the user |
 |---|---|---|
 | HTTP 400 at start | Validation: hostname, IP, caps, OU, unknown profile/spec/secret | Fix the named field; start again with a new preview |
+| HTTP 503 `Could not read VM … from Proxmox` | GuestOS could not reach Proxmox; the template was not checked and nothing was started | Wait a minute, repeat the same call with the same `request_id` |
 | `Missing settings` at preview | Cores, RAM or network not given and no spec sets them | Ask for the values; do not choose them |
 | `not the ones previewed` | The confirmed call differs from the approved plan | Show a new preview and ask again |
 | Limit / quota / inflight / storage message | Server-side cap | Report it; no in-app override (Proxmox admin decides) |

@@ -185,9 +185,12 @@ def _prepare_domain_join(data):
 
 def _guess_server_year_from_template(vmid):
     """Best-effort Server LTSC year from template name/tags (0 if unknown)."""
-    from app.proxmox import _template_name_tags
+    from app.proxmox import ProxmoxUnavailableError, _template_name_tags
 
-    name, tags, _ostype = _template_name_tags(vmid)
+    try:
+        name, tags, _ostype = _template_name_tags(vmid)
+    except ProxmoxUnavailableError:
+        return 0
     blob = f'{name or ""} {tags or ""}'.lower()
     for year in (2025, 2022, 2019, 2016):
         if str(year) in blob:
