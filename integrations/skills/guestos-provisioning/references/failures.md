@@ -24,6 +24,10 @@ explain a failed or slow job; do not act on a VM beyond reading its status.
   not answer in time but may still be working. Wait 2 minutes, look for the
   `request_id` with `guestos_list_jobs`, and repeat the same call only if no job
   has it.
+- **409 a start with this request_id is still being checked**: the first request
+  is still running and will create the job. Wait, then look for the `request_id`
+  with `guestos_list_jobs` or repeat the same call. Do not use a new
+  `request_id`: that would create a second VM.
 - **409 request_id already used for a different workflow**: get a fresh
   preview (new `request_id`).
 

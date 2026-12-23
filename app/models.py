@@ -237,3 +237,12 @@ class BatchRequest(db.Model):
             'timestamp': _timestamp_iso(self.timestamp),
             'updated_at': _timestamp_iso(self.updated_at or self.timestamp),
         }
+
+
+class StartClaim(db.Model):
+    """An idempotency key whose start is still being checked (app/start_claims.py)."""
+    scope = db.Column(db.String(16), primary_key=True)
+    request_id = db.Column(db.String(64), primary_key=True)
+    token = db.Column(db.String(36), nullable=False, unique=True)
+    # Unix time, so comparisons do not depend on how a database stores time zones.
+    expires_at = db.Column(db.BigInteger, nullable=False, index=True)

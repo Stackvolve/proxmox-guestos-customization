@@ -36,7 +36,8 @@ like PDM does. It never sees a Windows, domain or cloud-init password.
   existing computer account shows up before the yes.
 - **Idempotent retries.** The `request_id` is sent as `Idempotency-Key` and in
   the body. Retrying the same request returns the existing job
-  (`idempotent_replay: true`) instead of cloning twice.
+  (`idempotent_replay: true`) instead of cloning twice. While the first request
+  is still being checked, a repeat gets 409 with `in_progress: true`.
 - **A slow start is not reported as a failure.** Starts and their dry run wait at
   least 130 seconds. If no answer comes back, the MCP server looks for the job
   by `request_id` and returns it. If it finds none, it says that the outcome is
@@ -236,12 +237,14 @@ The unit tests mock HTTP and never clone. To try it against a lab:
 
 - The MCP server is a thin client: validation, caps and quotas live on the
   server and come back as errors.
-- Two identical single-start requests that are in progress at the same time can
-  both pass the `request_id` check (there is no unique index on single tasks).
-  GuestOS registers the job only after its checks, which can take most of a
-  minute on a slow link, so a retry during that time can create a second VM. The
-  MCP server never repeats a start by itself. Other API clients should wait for
-  the first request to end, or look for the job, before they retry.
+- GuestOS registers a job only after its checks, which can take most of a minute
+  on a slow link. A second start with the same `request_id` during that time
+  creates nothing: it gets 409 with `in_progress: true` and a `Retry-After`
+  header. Repeat it with the same `request_id` to get the job. If a server
+  process is killed during the checks, its `request_id` stays blocked for up to
+  3 minutes. GuestOS 2.11.1 and earlier do not have this protection, and a retry
+  that overlaps the first request can create a second VM there. The MCP server
+  never repeats a start by itself.
 - API tokens are not identities: jobs started by any token show
   `submitter: api-token`.
 - No cancel, delete, disk planner or appliance (OPNsense) tools.

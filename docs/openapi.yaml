@@ -400,7 +400,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: request_id already used for a different workflow or a different change_ref
+          description: >
+            request_id already used for a different workflow or a different change_ref. Or, with
+            in_progress=true and a Retry-After header, another request with this
+            request_id is still being checked: nothing was started, repeat it later
+            with the same request_id.
   /api/templates:
     get:
       summary: List Windows and Linux Proxmox templates GuestOS can customize
@@ -644,7 +648,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: request_id already used for a different workflow or a different change_ref
+          description: >
+            request_id already used for a different workflow or a different change_ref. Or, with
+            in_progress=true and a Retry-After header, another request with this
+            request_id is still being checked: nothing was started, repeat it later
+            with the same request_id.
   /start_sysprep_bulk_workflow:
     post:
       summary: Start clone + Sysprep workflow for many desktops
@@ -674,7 +682,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: request_id already used with a different change_ref
+          description: >
+            request_id already used with a different change_ref. Or, with
+            in_progress=true and a Retry-After header, another request with this
+            request_id is still being checked: nothing was started, repeat it later
+            with the same request_id.
 components:
   securitySchemes:
     bearerAuth:
