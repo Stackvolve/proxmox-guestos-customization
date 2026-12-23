@@ -15,6 +15,9 @@ single workflows.
 
 See request/response schema examples in [`openapi.yaml`](openapi.yaml).
 
+To create the desktops in a Proxmox resource pool, send `pool` in `shared` or in
+an item ([Resource pool](CHANGE_CONTRACT.md#resource-pool)).
+
 ## UI workflow
 
 In **New VM with Sysprep** on a **Windows 11** template (`windows11` tag), choose

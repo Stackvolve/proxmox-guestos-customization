@@ -12,6 +12,8 @@ import re
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9-]{1,15}$")
 # Linux / RFC 1123 hostname label (first label): 1-63 chars.
 LINUX_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+# Proxmox pool id (pve-poolid): up to three levels, e.g. "tests" or "lab/tests".
+POOL_RE = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){0,2}")
 MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$")
 # DNS/AD domain names: one or more dot-separated labels (e.g. corp.example.com).
 DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -52,6 +54,23 @@ def validate_vlan(value):
     if not 1 <= n <= 4094:
         raise ValidationError(f"VLAN out of range 1-4094: {n}")
     return n
+
+
+def is_blank(value):
+    """True for None and for empty or whitespace-only text."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def validate_pool(value):
+    """Return a Proxmox resource pool id, or None when blank."""
+    if is_blank(value):
+        return None
+    if not isinstance(value, str) or not POOL_RE.fullmatch(value.strip()):
+        raise ValidationError(
+            f"Invalid Proxmox pool name {str(value)[:64]!r}: use letters, digits, '.', '_' and '-', "
+            "with at most two '/' for nested pools."
+        )
+    return value.strip()
 
 
 def validate_hostname(value):

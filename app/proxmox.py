@@ -21,8 +21,11 @@ class ProxmoxUnavailableError(Exception):
     """
 
 
-def _proxmox_unavailable(vmid, reason):
+def _proxmox_unavailable(vmid, reason, subject='the VM or template'):
     """Log and build the error for a failed read of ``vmid``.
+
+    ``subject`` is what the caller must not blame. A read that is not about a VM
+    passes ``vmid=None``, and ``subject`` then also names what was read.
 
     ``reason`` is an exception or a short text. Of an exception only the type or
     HTTP status is used: its text can hold the host and user name.
@@ -32,10 +35,11 @@ def _proxmox_unavailable(vmid, reason):
         reason = f'HTTP {status}' if isinstance(status, int) else type(reason).__name__
     # Inline newline strip so CodeQL recognizes log-injection sanitization.
     safe_vmid = str(vmid).replace('\r', '').replace('\n', '')[:32]
-    logging.warning("Could not read VM %s from Proxmox (%s)", safe_vmid, reason)
+    what = subject if vmid is None else f'VM {safe_vmid}'
+    logging.warning("Could not read %s from Proxmox (%s)", what, reason)
     return ProxmoxUnavailableError(
-        f"Could not read VM {safe_vmid} from Proxmox ({reason}), so it was not checked. "
-        "This is a connection or server problem, not a problem with the VM or template. "
+        f"Could not read {what} from Proxmox ({reason}), so it was not checked. "
+        f"This is a connection or server problem, not a problem with {subject}. "
         "Try again later."
     )
 
@@ -407,6 +411,29 @@ def is_proxmox_template(vmid, proxmox=None):
     return vm is not None and _is_template_entry(vm)
 
 
+def require_pool(pool, proxmox=None):
+    """Raise ``ValueError`` unless the resource pool ``pool`` exists and is visible.
+
+    Proxmox lists only the pools on which the account has ``Pool.Audit``, so a
+    missing pool and a hidden one look the same here.
+    ``ProxmoxUnavailableError`` when the list could not be read.
+    """
+    subject = 'the resource pool'
+    proxmox = proxmox or get_proxmox_api()
+    if not proxmox:
+        raise _proxmox_unavailable(None, 'no connection', subject)
+    try:
+        pools = proxmox.pools.get() or []
+    except Exception as e:
+        raise _proxmox_unavailable(None, e, subject) from None
+    if not any(entry.get('poolid') == pool for entry in pools):
+        raise ValueError(
+            f"Proxmox pool {pool!r} does not exist, or the GuestOS account cannot see it "
+            f"(it needs Pool.Audit on /pool/{pool})."
+        )
+    return pool
+
+
 def require_sysprep_template(template_vmid, proxmox=None):
     """Windows Proxmox template suitable as a golden image for clone+Sysprep.
 
@@ -731,7 +758,7 @@ def _allocate_next_vmid(proxmox):
 
 
 def clone_vm(template_vmid, hostname, cores, ram, bridge, vlan, max_attempts=5, nics=None,
-             os_family='windows'):
+             os_family='windows', pool=None):
     """Clones a template VM and returns the new VMID.
 
     Retries VMID allocation when concurrent clones race on ``/cluster/nextid``
@@ -741,6 +768,9 @@ def clone_vm(template_vmid, hostname, cores, ram, bridge, vlan, max_attempts=5, 
     customize). When omitted, a single ``net0`` is configured from bridge/vlan.
 
     ``os_family`` is ``windows`` (default) or ``linux`` — selects ostype gate.
+
+    ``pool`` is an optional resource pool. It is part of the clone call, not a
+    later step, so an account with rights only on that pool can create the VM.
     """
     proxmox = _require_proxmox_api(template_vmid)
     template_info = _find_cluster_vm(template_vmid, proxmox)
@@ -763,6 +793,8 @@ def clone_vm(template_vmid, hostname, cores, ram, bridge, vlan, max_attempts=5, 
     for attempt in range(1, max(1, int(max_attempts)) + 1):
         new_vmid = _allocate_next_vmid(proxmox)
         clone_params = {'newid': new_vmid, 'name': hostname, 'full': 1}
+        if pool:
+            clone_params['pool'] = pool
         try:
             upid = proxmox.nodes(node).qemu(template_vmid).clone.post(**clone_params)
         except Exception as e:

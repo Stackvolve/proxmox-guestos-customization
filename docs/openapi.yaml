@@ -57,7 +57,7 @@ paths:
                         type: array
                         items:
                           type: string
-                        example: [idempotency_key, change_ref, dry_run, completion_callback]
+                        example: [idempotency_key, change_ref, dry_run, pool, completion_callback]
   /api/tasks:
     get:
       summary: List customization tasks
@@ -602,6 +602,8 @@ paths:
                   description: MiB
                 bridge:
                   type: string
+                pool:
+                  $ref: '#/components/schemas/PoolName'
                 network_mode:
                   type: string
                   enum: [dhcp, static]
@@ -761,6 +763,17 @@ components:
           schema:
             $ref: '#/components/schemas/UnavailableError'
   schemas:
+    PoolName:
+      type: string
+      pattern: '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){0,2}$'
+      example: tests
+      description: >
+        Optional Proxmox resource pool to create the VM in. Defaults to
+        PROXMOX_POOL when omitted; with neither, the VM joins no pool.
+        400 with errors.pool when the pool does not exist or the Proxmox account
+        cannot see it. In a batch it may be sent in shared and in items; the item
+        wins. Offered when change_contract.features lists pool. See
+        docs/CHANGE_CONTRACT.md#resource-pool.
     UnavailableError:
       type: object
       required: [error]
@@ -948,6 +961,8 @@ components:
         bridge:
           type: string
           description: Defaults to PRIMARY_BRIDGE when omitted
+        pool:
+          $ref: '#/components/schemas/PoolName'
         vlan:
           type: integer
           nullable: true
@@ -1140,5 +1155,7 @@ components:
                 type: string
               vlan:
                 type: integer
+              pool:
+                $ref: '#/components/schemas/PoolName'
               domain_profile:
                 type: string

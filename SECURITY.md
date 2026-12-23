@@ -67,6 +67,7 @@ Releases may attach checksums and an SBOM. These checks reduce risk; they do
 GuestOS needs a Proxmox principal that can **clone a Windows template, fully
 configure and power the new VM, and use the QEMU guest agent** (file write +
 command exec). Prefer a dedicated role on a pool (or `/` in lab), not
-`root@pam`. Operators using the UI/PDM do not need those PVE rights.
+`root@pam`. With a resource pool, the account needs no rights on VMs outside
+that pool. Operators using the UI/PDM do not need those PVE rights.
 
 Full privilege list and layout: [docs/INSTALL.md — Proxmox privileges](docs/INSTALL.md#proxmox-privileges).
