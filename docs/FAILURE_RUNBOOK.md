@@ -98,9 +98,18 @@ Task API progress alone previously looked silent in ``docker compose logs``.
    - `got timeout` followed by `arrived complete although the agent reported a
      failure` in the worker log means that the agent did the work and only its
      reply was lost. GuestOS carries on by itself.
-   - Many of these in one job point to an old VirtIO Serial driver or guest agent
-     in the template (seen with qemu-ga 109.1.0 and driver 100.100.104.27100).
-     Install current virtio-win guest tools in the template.
+   - Many of these in one job: a newer virtio-win does not cure it. The same
+     symptom is reported for 0.1.271 and 0.1.302 in
+     [virtio-win issue 1416](https://github.com/virtio-win/kvm-guest-drivers-windows/issues/1416).
+     The cause discussed there is a caller on the host that disconnects while the
+     agent is writing its reply. Avoid other users of the agent during a build
+     (backups, storage replication), or use
+     [setup files on a CD](INSTALL.md#windows-setup-files-on-a-cd), which needs
+     far fewer agent calls.
+   - Before you update to 0.1.302: its guest agent 110.2.3 breaks application-aware
+     backups of some third-party tools. The
+     [Proxmox wiki](https://pve.proxmox.com/wiki/Windows_VirtIO_Drivers#Known_Issues)
+     describes using the older agent with it.
    - If the service runs but never answers, restart it from the console:
      `Stop-Service QEMU-GA -Force`, wait five seconds, `Start-Service QEMU-GA`.
 3. If OOBE is stuck on **Enter product key** on a **volume-license** Server image
