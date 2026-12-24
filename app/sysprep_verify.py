@@ -308,7 +308,7 @@ def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
     not observed. When ``expected_ipv6`` is set, that address must also appear.
 
     ``expect_setup_reboot`` extends the wait when setup.ps1 will reboot for
-    pagefile and/or domain join (``pending_reboot`` → ``done``).
+    pagefile, domain join or agent pin (``pending_reboot`` → ``done``).
 
     ``join_meta`` may include ``host_dc_reachable`` (bool) and planned
     ``domain_join_method`` (``odj`` / ``add-computer``) from the clone worker.

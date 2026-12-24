@@ -251,8 +251,8 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 |----------|---------|--------|
 | `PRIMARY_BRIDGE` | `vmbr0` | Bridge for cloned VM NICs — set explicitly to match your cluster |
 | `PROXMOX_POOL` | empty | Resource pool for clones whose start names no `pool`. Lets the PVE account have rights on that pool only ([how](docs/INSTALL.md#least-privilege-with-a-resource-pool)) |
-| `WINDOWS_FILE_DELIVERY` | `agent` | `cd` hands Windows its setup files on a small CD instead of through the guest agent. Needs `WINDOWS_FILES_STORAGE` ([how](docs/INSTALL.md#windows-setup-files-on-a-cd)) |
-| `WINDOWS_FILES_STORAGE` | empty | Proxmox ISO storage for those CDs. Setting it also offers the choice per build |
+| `WINDOWS_FILE_DELIVERY` | `cd` with `WINDOWS_FILES_STORAGE`, otherwise `agent` | `cd` hands Windows its setup files on a small CD, `agent` sends them through the guest agent. The CD is more reliable with more than two CPUs ([how](docs/INSTALL.md#windows-setup-files-on-a-cd)) |
+| `WINDOWS_FILES_STORAGE` | empty | Proxmox ISO storage for those CDs. **Recommended for Windows.** Setting it makes the CD the default and offers the choice per build |
 
 ### Required for Docker Compose HTTPS (recommended deploy)
 
@@ -310,6 +310,7 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `SYSPREP_MIN_UPTIME_SECONDS` / `SYSPREP_POST_AGENT_STABLE_SECONDS` | `60` / `20` | `probe` mode: minimum uptime before Sysprep / agent hold after Sysprep |
 | `SYSPREP_RESTART_IF_PENDING` | `true` | `probe` mode: if Windows still reports a pending reboot after the readiness wait (template captured mid-servicing), restart the clone once before Sysprep. Fixing the template removes the extra restart. |
 | `SYSPREP_APPX_GUARD` | `true` | Windows 10/11 clones: block Store auto-updates before Sysprep (restored by `setup.ps1` afterwards). If Sysprep still fails with "installed for a user, but not provisioned for all users" (0x80073cf2), remove exactly the apps Sysprep named and run Sysprep once more. Server editions are skipped. |
+| `WINDOWS_AGENT_PIN` | `false` | Not widely tested yet. Windows clones: keep the VirtIO serial interrupt and the guest agent on CPU 0, so that agent replies are not lost with more than two CPUs. Adds one restart to workgroup builds with more than two CPUs ([details and undo](docs/WINDOWS_TEMPLATE.md#guest-agent-on-one-cpu)) |
 
 Proxmox privilege checklist: [docs/INSTALL.md](docs/INSTALL.md#proxmox-privileges).
 

@@ -112,6 +112,7 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
         on_progress=None,
         **kwargs,
     ):
+        calls['expect_setup_reboot'] = kwargs.get('expect_setup_reboot')
         if on_progress:
             on_progress('verify mock ok')
         observed = kwargs.get('observed')
@@ -256,6 +257,18 @@ def test_sysprep_workflow_mocked_success(app, monkeypatch):
         # Default probe mode: readiness check instead of the fixed boot-settle sleep.
         assert len(calls['ready']) == 1
         assert calls['sleeps'] == 0
+
+
+@pytest.mark.parametrize('pin', [True, False])
+def test_sysprep_workflow_waits_for_the_agent_pin_restart(app, monkeypatch, pin):
+    monkeypatch.setitem(app.config, 'WINDOWS_AGENT_PIN', pin)
+    calls = _patch_workflow_side_effects(monkeypatch)
+    task_id = str(uuid.uuid4())
+    with app.app_context():
+        db.session.add(Task(id=task_id, name='Sysprep Workflow', description='smoke'))
+        db.session.commit()
+        sysprep_workflow_task.run(task_id, _workflow_data())
+    assert calls['expect_setup_reboot'] is pin
 
 
 def test_sysprep_workflow_rejects_manage_disks_on_non_server(app, monkeypatch):

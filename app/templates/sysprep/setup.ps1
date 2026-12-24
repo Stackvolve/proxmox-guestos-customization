@@ -254,7 +254,7 @@ function Wait-GuestOsNetworkReady {
     }
     Write-Output "setup.ps1: network wait timed out; continuing anyway."
 }
-# After an intentional pagefile/domain reboot, finalize done and exit (no re-run).
+# After an intentional pagefile/domain/agent-pin reboot, finalize done and exit (no re-run).
 if (Test-GuestOsPendingReboot) {
     Write-Output "setup.ps1: pending_reboot observed -- marking setup done."
     Remove-GuestOsOobeProfiles -Attempts 3
@@ -858,6 +858,63 @@ Restore-GuestOsStorePolicy
 Remove-Item -LiteralPath 'C:\Windows\System32\Sysprep\unattended.xml' -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath 'C:\Windows\Panther\unattend.xml' -Force -ErrorAction SilentlyContinue
 
+{% if agent_pin %}
+# --- Guest agent on one CPU (WINDOWS_AGENT_PIN) -----------------------------
+# With more than two CPUs, the VirtIO serial driver refuses some agent replies.
+# Likely cause, from its source: the agent answers on one CPU before another CPU
+# has handled "host connected".
+# Keep the driver's interrupt and the agent's threads on CPU 0. Threads, not the
+# process: a process affinity would be inherited by every command the agent runs.
+# Must not fail the build, and needs a restart to take effect.
+$agentPinRestart = $false
+try {
+    $serial = @(Get-PnpDevice -PresentOnly -ErrorAction Stop |
+        Where-Object { $_.InstanceId -match 'VEN_1AF4&DEV_1(003|043)' })
+    if ($serial.Count -eq 0) { throw 'no VirtIO serial device found.' }
+    # C:\Windows, because ordinary users can create files in ProgramData.
+    New-Item -ItemType Directory -Force -Path 'C:\Windows\GuestOS' | Out-Null
+    @'
+# Installed by GuestOS (WINDOWS_AGENT_PIN), see docs/WINDOWS_TEMPLATE.md.
+for ($i = 0; $i -lt 60; $i++) {
+    $q = Get-Process qemu-ga -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($q -and ((Get-Date) - $q.StartTime).TotalSeconds -ge 2) { break }
+    Start-Sleep -Seconds 1
+}
+$n = 0
+foreach ($t in $q.Threads) { try { $t.ProcessorAffinity = [IntPtr]1; $n++ } catch {} }
+"$((Get-Date).ToUniversalTime().ToString('s')) pid=$($q.Id) pinned=$n" | Set-Content 'C:\Windows\GuestOS\agent-pin.log'
+'@ | Set-Content -Path 'C:\Windows\GuestOS\agent-pin.ps1' -Encoding ASCII
+    # At startup, and whenever the agent service changes state (System event 7036).
+    $svcName = (Get-Service QEMU-GA -ErrorAction Stop).DisplayName
+    $onChange = New-CimInstance -ClientOnly -CimClass (
+        Get-CimClass -Namespace ROOT/Microsoft/Windows/TaskScheduler -ClassName MSFT_TaskEventTrigger)
+    $onChange.Enabled = $true
+    $onChange.Subscription = "<QueryList><Query Id='0' Path='System'><Select Path='System'>" +
+        "*[System[Provider[@Name='Service Control Manager'] and EventID=7036] and " +
+        "EventData[Data[@Name='param1']='$svcName']]</Select></Query></QueryList>"
+    $pinTask = @{
+        TaskName = 'GuestOS-AgentPin'
+        Action   = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GuestOS\agent-pin.ps1'
+        Trigger  = (New-ScheduledTaskTrigger -AtStartup), $onChange
+        # Queue: the run for "stopped" must not swallow the one for "running".
+        Settings = New-ScheduledTaskSettingsSet -MultipleInstances Queue -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    }
+    Register-ScheduledTask @pinTask -User 'SYSTEM' -RunLevel Highest -Force -ErrorAction Stop | Out-Null
+    foreach ($dev in $serial) {
+        $policy = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($dev.InstanceId)\Device Parameters\Interrupt Management\Affinity Policy"
+        if (-not (Test-Path -LiteralPath $policy)) { New-Item -Path $policy -Force -ErrorAction Stop | Out-Null }
+        # 4 = IrqPolicySpecifiedProcessors; the override is a CPU bit mask.
+        Set-ItemProperty -LiteralPath $policy -Name DevicePolicy -Value 4 -Type DWord -ErrorAction Stop
+        Set-ItemProperty -LiteralPath $policy -Name AssignmentSetOverride -Value ([byte[]](1,0,0,0,0,0,0,0)) -Type Binary -ErrorAction Stop
+    }
+    # No reply was ever lost with two CPUs, so there the next ordinary restart is enough.
+    $agentPinRestart = [Environment]::ProcessorCount -gt 2
+    Write-Output "setup.ps1: Guest agent kept on CPU 0 from the next start (restart now: $agentPinRestart)."
+} catch {
+    Write-Output "setup.ps1: Guest agent CPU setting skipped: $($_.Exception.Message)"
+}
+
+{% endif %}
 {% if join_domain %}
 # --- Domain join -----------------------------------------------------------
 # Credentials arrive as Base64(JSON{domain,username,password[,ou]}) so nothing
@@ -1037,6 +1094,8 @@ if ($joined) {
     try { Stop-Transcript | Out-Null } catch {}
     shutdown /r /t 5
 } else {
+    # No restart for the agent CPU setting here: the run after a restart reports
+    # "ok-after-reboot" and would hide the failed join.
     Write-Output "setup.ps1: Domain join FAILED after retries domain=$($j.domain) username=$($j.username) last=$lastJoinErr; leaving machine in workgroup."
     Write-GuestOsJoinDiag -LastErr $lastJoinErr
     $joinClass = 'other'
@@ -1071,6 +1130,14 @@ if ($pagefileLetter) {
     Write-GuestOsSetupMarker -Status pending_reboot -Detail 'pagefile'
     try { Stop-Transcript | Out-Null } catch {}
     shutdown /r /t 5
+{% if agent_pin %}
+} elseif ($agentPinRestart) {
+    Write-Output "setup.ps1: Restarting so the guest agent CPU setting becomes active."
+    Ensure-GuestOsSetupTask
+    Write-GuestOsSetupMarker -Status pending_reboot -Detail 'agent-pin'
+    try { Stop-Transcript | Out-Null } catch {}
+    shutdown /r /t 5
+{% endif %}
 } else {
     Write-GuestOsSetupMarker -Status done -Detail 'ok'
     Scrub-GuestOsSetupArtifacts

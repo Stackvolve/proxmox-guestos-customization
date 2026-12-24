@@ -669,7 +669,9 @@ def sysprep_verify_task(self, task_id, vmid, data):
                 update_task_progress(task_id, 98, "Verifying hostname and network via guest agent...")
                 expected_ip = None if data.get('use_dhcp') else data.get('ip_address')
                 expected_ipv6 = data.get('ipv6_address') if data.get('enable_ipv6') else None
-                expect_setup_reboot = bool(data.get('join_domain'))
+                # Conservative: VMs with one or two CPUs skip the agent-pin restart.
+                expect_setup_reboot = bool(
+                    data.get('join_domain') or app.config.get('WINDOWS_AGENT_PIN'))
                 if data.get('manage_disks') and data.get('disk_guest_plan'):
                     expect_setup_reboot = expect_setup_reboot or any(
                         d.get('ensure_pagefile') for d in (data.get('disk_guest_plan') or [])
