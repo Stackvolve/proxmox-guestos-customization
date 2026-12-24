@@ -101,8 +101,10 @@ Task API progress alone previously looked silent in ``docker compose logs``.
    - Many of these in one job: a newer virtio-win does not cure it. The same
      symptom is reported for 0.1.271 and 0.1.302 in
      [virtio-win issue 1416](https://github.com/virtio-win/kvm-guest-drivers-windows/issues/1416).
-     The cause discussed there is a caller on the host that disconnects while the
-     agent is writing its reply. Avoid other users of the agent during a build
+     In our lab it happened only with more than two CPUs. For finished VMs
+     there is an optional
+     [workaround](WINDOWS_TEMPLATE.md#guest-agent-on-one-cpu), off by default. It
+     does not help during the build. There, avoid other users of the agent
      (backups, storage replication), or use
      [setup files on a CD](INSTALL.md#windows-setup-files-on-a-cd), which needs
      far fewer agent calls.

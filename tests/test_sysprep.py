@@ -767,3 +767,58 @@ def test_setup_ps1_restores_store_policy_after_oobe(join):
     assert 'Restore-GuestOsStorePolicy' in ps1[pending:pending + 300]
     assert 'try { Restore-GuestOsStorePolicy } catch {}' in ps1
 
+
+# --- Guest agent on one CPU (WINDOWS_AGENT_PIN) -------------------------------
+
+@pytest.fixture()
+def agent_pin(monkeypatch):
+    monkeypatch.setitem(flask_app.config, 'WINDOWS_AGENT_PIN', True)
+
+
+def _setup_ps1(join=False, **extra):
+    data = _base_data()
+    if join:
+        data.update(join_domain=True, domain_name='lab.test',
+                    domain_username='joiner@lab.test', domain_password='p')
+        _prepare_domain_join(data)
+    data.update(extra)
+    with flask_app.app_context():
+        _validate_sysprep_network(data)
+        _xml, ps1, _cmd = _render_sysprep_files(data)
+    return ps1.decode('utf-8-sig')
+
+
+@pytest.mark.parametrize('join', [False, True])
+def test_agent_pin_is_set_before_the_final_restart(agent_pin, join):
+    ps1 = _setup_ps1(join)
+    pin = ps1.index("TaskName = 'GuestOS-AgentPin'")
+    assert ps1.index('\nRestore-GuestOsStorePolicy\n') < pin
+    assert pin < ps1.index('Domain join starting' if join else '# Workgroup (non-domain) path.')
+    # The here-string only ends when its closing mark starts the line.
+    assert "\n'@ | Set-Content -Path 'C:\\Windows\\GuestOS\\agent-pin.ps1'" in ps1
+
+
+@pytest.mark.parametrize('join', [False, True])
+def test_agent_pin_off_changes_nothing(join, monkeypatch):
+    monkeypatch.setitem(flask_app.config, 'WINDOWS_AGENT_PIN', False)
+    ps1 = _setup_ps1(join, agent_pin=True)  # a request field does not win
+    assert 'AgentPin' not in ps1 and 'agentPin' not in ps1 and "'agent-pin'" not in ps1
+
+
+def test_agent_pin_restarts_a_workgroup_build_only_when_needed(agent_pin):
+    ps1 = _setup_ps1()
+    assert '$agentPinRestart = [Environment]::ProcessorCount -gt 2' in ps1
+    end = ps1[ps1.index('# Workgroup (non-domain) path.'):]
+    pagefile, pin, done = (end.index(s) for s in (
+        'if ($pagefileLetter) {', '} elseif ($agentPinRestart) {', "-Status done -Detail 'ok'"))
+    assert pagefile < pin < done
+    assert "-Status pending_reboot -Detail 'agent-pin'" in end[pin:done]
+    assert 'shutdown /r /t 5' in end[pin:done]
+
+
+def test_agent_pin_never_hides_a_failed_domain_join(agent_pin):
+    """The run after a restart reports "ok-after-reboot", so a failed join must
+    end without the extra restart."""
+    ps1 = _setup_ps1(join=True)
+    assert '($agentPinRestart)' not in ps1
+    assert '"domain-join-failed:"' in ps1

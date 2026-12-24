@@ -1,4 +1,6 @@
 """``file_delivery`` on Windows starts and in the form."""
+import runpy
+
 import pytest
 
 from tests.test_pool import AUTH, WINDOWS, _bulk, _ok, _post, pve  # noqa: F401
@@ -11,7 +13,25 @@ def with_storage(app, monkeypatch):
     monkeypatch.setitem(app.config, 'WINDOWS_FILES_STORAGE', 'guestos-cd')
 
 
-def test_default_is_the_agent(client, pve):  # noqa: F811
+@pytest.mark.parametrize('env, delivery, pin', [
+    ({}, 'agent', False),
+    ({'WINDOWS_FILES_STORAGE': 'guestos-cd'}, 'cd', False),
+    ({'WINDOWS_FILES_STORAGE': 'guestos-cd', 'WINDOWS_FILE_DELIVERY': 'agent'}, 'agent', False),
+    ({'WINDOWS_FILES_STORAGE': 'guestos-cd', 'WINDOWS_FILE_DELIVERY': 'usb'}, 'cd', False),
+    ({'WINDOWS_FILE_DELIVERY': 'cd', 'WINDOWS_AGENT_PIN': 'true'}, 'cd', True),
+])
+def test_server_defaults(monkeypatch, env, delivery, pin):
+    monkeypatch.setattr('dotenv.load_dotenv', lambda *a, **k: None)
+    for name in ('WINDOWS_FILES_STORAGE', 'WINDOWS_FILE_DELIVERY', 'WINDOWS_AGENT_PIN'):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    config = runpy.run_path('config.py')
+    assert config['WINDOWS_FILE_DELIVERY'] == delivery
+    assert config['WINDOWS_AGENT_PIN'] is pin
+
+
+def test_without_a_storage_the_agent_is_used(client, pve):  # noqa: F811
     assert 'file_delivery' not in _ok(_post(client, WINDOWS, dry_run=True))['options']
     _ok(_post(client, WINDOWS))
     assert pve.enqueued[0]['file_delivery'] == 'agent'

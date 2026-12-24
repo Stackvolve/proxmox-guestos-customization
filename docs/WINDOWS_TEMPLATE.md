@@ -134,6 +134,52 @@ pagefile/data when needed, or reuses existing non-boot disks via the planner
 If a job fails mid-flight, the clone may remain on the cluster — see
 [FAILURE_RUNBOOK.md](FAILURE_RUNBOOK.md).
 
+## Guest agent on one CPU
+
+On Windows VMs with more than two CPUs, some guest agent replies never reach
+Proxmox. The command runs, but the VirtIO serial driver refuses the reply. In our
+lab (Server 2022, virtio-win 0.1.271) about one ping in eight was lost with four
+CPUs when several callers used the agent at once, and none with two.
+
+`WINDOWS_AGENT_PIN=true` works around it. It is **off by default**, because it has
+only been tested on one Proxmox server with Server 2022: not with backups,
+Windows 11 or a pagefile disk. `setup.ps1` then changes two things on every new
+clone, and the template needs no change:
+
+- the interrupt of the VirtIO serial device goes to CPU 0 (its `Affinity Policy`
+  registry key);
+- the scheduled task `GuestOS-AgentPin` (SYSTEM) puts the threads of `qemu-ga` on
+  CPU 0, at startup and after a restart of the agent service. It runs
+  `C:\Windows\GuestOS\agent-pin.ps1` and writes the result to `agent-pin.log`
+  next to it.
+
+Programs that the agent starts still use all CPUs. The setting needs a restart:
+domain joins and pagefile disks restart anyway, other builds with more than two
+CPUs restart once more. If a domain join fails, GuestOS does not restart the VM,
+and the setting starts with the next restart.
+
+Limits:
+
+- It works around the driver. It does not cure an agent that hangs for good
+  ([virtio-win issue 1416](https://github.com/virtio-win/kvm-guest-drivers-windows/issues/1416)).
+- It covers the finished VM. While GuestOS prepares the clone, before Sysprep,
+  replies can still be lost. Use
+  [setup files on a CD](INSTALL.md#windows-setup-files-on-a-cd) for that part.
+- Reinstalling the VirtIO serial driver, or moving the device to another PCI
+  slot, can drop the interrupt part.
+- A group policy that allows only signed PowerShell scripts blocks the task.
+
+Turning the setting off again affects new builds only. To undo it in a finished VM,
+run this in PowerShell as administrator, then restart Windows:
+
+```powershell
+Unregister-ScheduledTask -TaskName GuestOS-AgentPin -Confirm:$false
+Remove-Item C:\Windows\GuestOS\agent-pin.* -Force
+Get-PnpDevice -PresentOnly | Where-Object InstanceId -match 'VEN_1AF4&DEV_1(003|043)' | ForEach-Object {
+    Remove-Item "HKLM:\SYSTEM\CurrentControlSet\Enum\$($_.InstanceId)\Device Parameters\Interrupt Management\Affinity Policy" -Recurse
+}
+```
+
 ## Smoke tip
 
 Use a **disposable** template clone (or accept that failed smoke jobs leave

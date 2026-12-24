@@ -5,7 +5,7 @@ import base64
 import json
 import logging
 
-from flask import render_template
+from flask import current_app, render_template
 
 from app.proxmox import _unlock_guest_path, run_command_in_guest, write_file_to_guest
 from app.util import as_bool as _as_bool
@@ -234,8 +234,6 @@ def _ensure_server_product_key(data, vmid):
     break OOBE product-key install (blocking FirstLogonCommands). Sets
     ``windows_evaluation`` so unattend can take the Eval OOBE-skip branch.
     """
-    from flask import current_app
-
     from app.proxmox import is_windows_server_template
     from app.windows_product_keys import is_evaluation_edition
 
@@ -326,7 +324,9 @@ def _render_sysprep_files(data):
     data.pop('odj_account_data', None)
     # UTF-8 BOM so Windows PowerShell 5.1 (-File) does not misread the script as
     # the system ANSI code page (which corrupts non-ASCII and breaks parsing).
-    setup_ps1 = render_template('sysprep/setup.ps1', **data).encode('utf-8-sig')
+    # The server setting decides, not a request field of the same name.
+    setup_data = {**data, 'agent_pin': bool(current_app.config.get('WINDOWS_AGENT_PIN'))}
+    setup_ps1 = render_template('sysprep/setup.ps1', **setup_data).encode('utf-8-sig')
     setup_complete = render_template('sysprep/SetupComplete.cmd', **data).encode('utf-8')
     return unattended_xml, setup_ps1, setup_complete
 

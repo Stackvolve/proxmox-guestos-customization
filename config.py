@@ -205,16 +205,23 @@ SYSPREP_RESTART_IF_PENDING = _env_bool('SYSPREP_RESTART_IF_PENDING', True)
 # exactly the ones it named and run Sysprep once more.
 SYSPREP_APPX_GUARD = _env_bool('SYSPREP_APPX_GUARD', True)
 
-# How the Windows setup files reach a clone, for starts that send no file_delivery:
-#   agent (default): written through the QEMU guest agent.
-#   cd:              on a small CD that starts Sysprep on its own (app/setup_cd.py).
-#                    Needs WINDOWS_FILES_STORAGE; falls back to the agent.
-WINDOWS_FILE_DELIVERY = (os.environ.get('WINDOWS_FILE_DELIVERY') or 'agent').strip().lower()
-if WINDOWS_FILE_DELIVERY not in ('agent', 'cd'):
-    WINDOWS_FILE_DELIVERY = 'agent'
-# Proxmox storage for those CDs (content type ISO). They hold the Administrator
-# password for a few minutes, so use one that only GuestOS can read.
+# Proxmox storage (content type ISO) for the small CDs that hand Windows its setup
+# files. They hold the Administrator password for a few minutes, so use one that
+# only GuestOS can read.
 WINDOWS_FILES_STORAGE = (os.environ.get('WINDOWS_FILES_STORAGE') or '').strip()
+# How the Windows setup files reach a clone, for starts that send no file_delivery:
+#   cd:    on a small CD that starts Sysprep on its own (app/setup_cd.py). Default
+#          when WINDOWS_FILES_STORAGE is set; falls back to the agent.
+#   agent: written through the QEMU guest agent. Default without that storage.
+WINDOWS_FILE_DELIVERY = (os.environ.get('WINDOWS_FILE_DELIVERY') or '').strip().lower()
+if WINDOWS_FILE_DELIVERY not in ('agent', 'cd'):
+    WINDOWS_FILE_DELIVERY = 'cd' if WINDOWS_FILES_STORAGE else 'agent'
+
+# Windows clones: keep the VirtIO serial interrupt and the guest agent's threads on
+# CPU 0. With more than two CPUs the driver otherwise loses some agent replies.
+# Costs one more restart in workgroup builds with more than two CPUs. Off by
+# default until it has been tested on more hardware and Windows versions.
+WINDOWS_AGENT_PIN = _env_bool('WINDOWS_AGENT_PIN', False)
 
 # Lab/smoke only: honor request fast_waits=true. Off by default in production.
 ALLOW_FAST_WAITS = _env_bool('ALLOW_FAST_WAITS', False)

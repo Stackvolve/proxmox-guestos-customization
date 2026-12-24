@@ -768,7 +768,8 @@ components:
       enum: [agent, cd]
       description: >
         How Windows gets its setup files: through the guest agent, or on a small
-        CD that GuestOS removes afterwards. Defaults to WINDOWS_FILE_DELIVERY.
+        CD that GuestOS removes afterwards. Defaults to WINDOWS_FILE_DELIVERY, which
+        is cd when the server has a WINDOWS_FILES_STORAGE and agent otherwise.
         400 with errors.file_delivery for another value, or for cd when the
         server has no WINDOWS_FILES_STORAGE. A CD that turns out to be unusable
         is not an error: the build continues through the guest agent. See
