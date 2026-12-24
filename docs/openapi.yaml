@@ -763,6 +763,16 @@ components:
           schema:
             $ref: '#/components/schemas/UnavailableError'
   schemas:
+    FileDelivery:
+      type: string
+      enum: [agent, cd]
+      description: >
+        How Windows gets its setup files: through the guest agent, or on a small
+        CD that GuestOS removes afterwards. Defaults to WINDOWS_FILE_DELIVERY.
+        400 with errors.file_delivery for another value, or for cd when the
+        server has no WINDOWS_FILES_STORAGE. A CD that turns out to be unusable
+        is not an error: the build continues through the guest agent. See
+        docs/INSTALL.md#windows-setup-files-on-a-cd.
     PoolName:
       type: string
       pattern: '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){0,2}$'
@@ -963,6 +973,8 @@ components:
           description: Defaults to PRIMARY_BRIDGE when omitted
         pool:
           $ref: '#/components/schemas/PoolName'
+        file_delivery:
+          $ref: '#/components/schemas/FileDelivery'
         vlan:
           type: integer
           nullable: true
@@ -1157,5 +1169,7 @@ components:
                 type: integer
               pool:
                 $ref: '#/components/schemas/PoolName'
+              file_delivery:
+                $ref: '#/components/schemas/FileDelivery'
               domain_profile:
                 type: string

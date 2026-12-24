@@ -251,6 +251,8 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 |----------|---------|--------|
 | `PRIMARY_BRIDGE` | `vmbr0` | Bridge for cloned VM NICs — set explicitly to match your cluster |
 | `PROXMOX_POOL` | empty | Resource pool for clones whose start names no `pool`. Lets the PVE account have rights on that pool only ([how](docs/INSTALL.md#least-privilege-with-a-resource-pool)) |
+| `WINDOWS_FILE_DELIVERY` | `agent` | `cd` hands Windows its setup files on a small CD instead of through the guest agent. Needs `WINDOWS_FILES_STORAGE` ([how](docs/INSTALL.md#windows-setup-files-on-a-cd)) |
+| `WINDOWS_FILES_STORAGE` | empty | Proxmox ISO storage for those CDs. Setting it also offers the choice per build |
 
 ### Required for Docker Compose HTTPS (recommended deploy)
 

@@ -95,7 +95,8 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
         calls['sysprep_cmd'] += 1
         assert 'sysprep.exe' in command.lower()
 
-    def _power_cycle(task_id, vmid, progress_base=92, agent_stable_for=60):
+    def _power_cycle(task_id, vmid, progress_base=92, agent_stable_for=60, before_power_on=None):
+        before_power_on()
         calls['post_stable'].append(agent_stable_for)
         if calls['power_cycle_failures']:
             from app.sysprep_power import SysprepGuestFailed

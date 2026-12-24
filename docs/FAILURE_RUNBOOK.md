@@ -15,6 +15,9 @@ Batch-specific controls and limits are in [BULK_PROVISIONING.md](BULK_PROVISIONI
 | Stuck ~88–92% after Sysprep | Shutdown wait missed / hung generalize | Console; agent bounce; orphaned clone VMID in task; worker logs `[sysprep]:` + Panther probe lines |
 | Task `FAILURE` `sysprep_guest_failed` | Sysprep validate failed in guest (AppX/Copilot/unattend) | Task message includes Panther log excerpt. For "installed for a user, but not provisioned for all users" (0x80073cf2) GuestOS (`SYSPREP_APPX_GUARD`, default on) already blocked Store updates, removed the apps Sysprep named and ran Sysprep once more; a failure after that means the template itself carries the problem: on the template remove the named app for all users (`Remove-AppxPackage -Package <name> -AllUsers`) or re-provision it, then re-clone |
 | Fail writing unattend / setup before Sysprep | QGA `file-write` ACL / agent overload | Worker log: `agent file-write` / Permission denied — see [QGA file writes](#qga-file-writes) |
+| Job log: “The setup CD could not be used (…). Using the guest agent instead.” | Storage, rights or drive problem named in the brackets | Not a failure. HTTP 403: rights on `WINDOWS_FILES_STORAGE` — see [INSTALL.md](INSTALL.md#windows-setup-files-on-a-cd). In the guest: `C:\Windows\Temp\GuestOS-SetupCD-*.log` |
+| Job log: “The setup CD … is still there. Delete it by hand” | Proxmox did not answer while GuestOS cleaned up | Set the VM's CD drive to “no media”, then delete the ISO. It holds the Administrator password. Leftovers older than a day are also removed by the next build that uses a CD |
+| “The guest agent did not say whether the setup CD started Sysprep” | Agent silent for 15 minutes and the VM never shut down | Console; `C:\Windows\Temp\GuestOS-SetupCD-*.log` shows how far the script came |
 | Console: specialize “answer file is invalid” (`0x80220005`) | `RunSynchronous` `Path` too long (≳259 chars) after hidden-console wrapper | Panther `setuperr.log` names `Order=N/Path`; keep Paths short (`GuestOS-Specialize.cmd`) |
 | `verification failed` / `setup.done missing` | SYSTEM `GuestOS-Setup` task never finished `setup.ps1` | Guest `C:\ProgramData\GuestOS\` markers + transcript; `schtasks /Query /TN GuestOS-Setup`; on **Eval** Server check InstallPid / GVLK regression below |
 | Stuck ~98% on `pending reboot` | Pagefile/domain reboot never finalized `setup.done` | `setup.pending_reboot` present; task still registered and fires at next startup? |
@@ -95,9 +98,18 @@ Task API progress alone previously looked silent in ``docker compose logs``.
    - `got timeout` followed by `arrived complete although the agent reported a
      failure` in the worker log means that the agent did the work and only its
      reply was lost. GuestOS carries on by itself.
-   - Many of these in one job point to an old VirtIO Serial driver or guest agent
-     in the template (seen with qemu-ga 109.1.0 and driver 100.100.104.27100).
-     Install current virtio-win guest tools in the template.
+   - Many of these in one job: a newer virtio-win does not cure it. The same
+     symptom is reported for 0.1.271 and 0.1.302 in
+     [virtio-win issue 1416](https://github.com/virtio-win/kvm-guest-drivers-windows/issues/1416).
+     The cause discussed there is a caller on the host that disconnects while the
+     agent is writing its reply. Avoid other users of the agent during a build
+     (backups, storage replication), or use
+     [setup files on a CD](INSTALL.md#windows-setup-files-on-a-cd), which needs
+     far fewer agent calls.
+   - Before you update to 0.1.302: its guest agent 110.2.3 breaks application-aware
+     backups of some third-party tools. The
+     [Proxmox wiki](https://pve.proxmox.com/wiki/Windows_VirtIO_Drivers#Known_Issues)
+     describes using the older agent with it.
    - If the service runs but never answers, restart it from the console:
      `Stop-Service QEMU-GA -Force`, wait five seconds, `Start-Service QEMU-GA`.
 3. If OOBE is stuck on **Enter product key** on a **volume-license** Server image

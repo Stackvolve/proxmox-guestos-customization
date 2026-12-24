@@ -262,6 +262,38 @@ Sources: the permission list of each call in the
 /nodes/{node}/qemu/{vmid}/clone`, `GET /pools`) and
 [User Management](https://pve.proxmox.com/pve-docs/chapter-pveum.html).
 
+#### Windows setup files on a CD
+
+GuestOS normally writes the Windows setup files through the QEMU guest agent. On
+some templates the agent loses replies, which makes builds slow or lets them
+fail. With delivery by CD, GuestOS puts the files on a small ISO, inserts it into
+the new VM and sends one agent command. A script on the CD then copies the
+files, checks them and starts Sysprep on its own. GuestOS takes the CD out and
+deletes the ISO when the VM is off, or when the build ends for any reason.
+
+The ISO holds the Administrator password (and the domain join password, if any)
+for those minutes. Use a **separate storage** that no other account can read, not
+your normal ISO storage. Run as root on a node, with your GuestOS user:
+
+```bash
+pvesm add dir guestos-cd --path /var/lib/guestos-cd --content iso
+pveum role add GuestOSFiles --privs "Datastore.Allocate Datastore.AllocateTemplate Datastore.Audit"
+pveum acl modify /storage/guestos-cd --users guestos@pve --roles GuestOSFiles
+```
+
+- `Datastore.AllocateTemplate` uploads the ISO, `Datastore.Allocate` deletes it,
+  and `Datastore.Audit` lets the VM use it. The VM also needs `VM.Config.CDROM`.
+- Accounts with `Datastore.Audit` on `/` or `/storage` can read this storage too.
+- With named remotes, the storage needs the same name on each of them.
+
+Then set `WINDOWS_FILES_STORAGE=guestos-cd` and restart GuestOS. This alone
+changes no build: it offers the choice in the Windows form and accepts
+`"file_delivery": "cd"` in a start. `WINDOWS_FILE_DELIVERY=cd` makes it the
+default for starts that do not choose; `"file_delivery": "agent"` still works.
+
+If the CD cannot be used, the build goes on through the guest agent and the job
+log says why. Once Sysprep has started, GuestOS never switches.
+
 #### What you do *not* need
 
 - Full Datacenter Administrator / `root@pam` for normal operation  
@@ -304,6 +336,8 @@ Minimum production-oriented settings:
 | `PROXMOX_VERIFY_SSL` | **`True`** with a trusted PVE cert (or install your CA into the containers) |
 | `PRIMARY_BRIDGE` | Bridge **or SDN VNet name** clones should land on (defaults to `vmbr0` if unset) |
 | `PROXMOX_POOL` | Optional. Resource pool for clones whose start names no `pool`. Must exist on every remote you use. See [Least privilege with a resource pool](#least-privilege-with-a-resource-pool) |
+| `WINDOWS_FILE_DELIVERY` | `agent` (default) or `cd`. See [Windows setup files on a CD](#windows-setup-files-on-a-cd) |
+| `WINDOWS_FILES_STORAGE` | Proxmox ISO storage for those CDs. Empty (default) turns the option off |
 | `BEHIND_REVERSE_PROXY` | **`True`** (Compose Caddy, or your own TLS proxy) |
 | `GUESTOS_TLS_HOST` | Public DNS name operators type in the browser |
 | `GUESTOS_API_TOKEN` | Long random; shared only with PDM `guestos.cfg` |

@@ -355,6 +355,21 @@ def _resolve_pool(data):
     return None
 
 
+def _resolve_file_delivery(data):
+    """Settle how the Windows setup files reach the clone. Returns a 400 response or None."""
+    choice = data.pop('file_delivery', None)
+    if is_blank(choice):
+        choice = None
+    elif choice not in ('agent', 'cd'):
+        msg = "file_delivery must be 'agent' or 'cd'."
+        return _json_field_error(msg, file_delivery=msg)
+    elif choice == 'cd' and not app.config.get('WINDOWS_FILES_STORAGE'):
+        msg = 'Delivery by CD is not set up on this server (WINDOWS_FILES_STORAGE).'
+        return _json_field_error(msg, file_delivery=msg)
+    data['file_delivery'] = choice or app.config.get('WINDOWS_FILE_DELIVERY') or 'agent'
+    return None
+
+
 def _callback_url_from_request(data):
     """Pop and check the optional ``callback_url`` (app/callbacks.py).
 
@@ -1110,6 +1125,8 @@ def sysprep_form():
             'appx_guard': bool(app.config.get('SYSPREP_APPX_GUARD', True)),
             'readiness': (app.config.get('SYSPREP_READINESS') or 'probe'),
             'restart_if_pending': bool(app.config.get('SYSPREP_RESTART_IF_PENDING', True)),
+            'file_delivery': app.config.get('WINDOWS_FILE_DELIVERY') or 'agent',
+            'cd_available': bool(app.config.get('WINDOWS_FILES_STORAGE')),
         },
     )
 
@@ -1175,6 +1192,9 @@ def start_sysprep_workflow():
     template_vmid = data.get('template_vmid')
     if not template_vmid:
         return _json_field_error('template_vmid is required.', template_vmid='Required.')
+    err = _resolve_file_delivery(data)
+    if err:
+        return err
     try:
         resolve_admin_password(data)
     except ValidationError as e:
@@ -1505,6 +1525,11 @@ def _bulk_item_admit(shared, item):
     # A blank pool on an item means "not set", so the shared one still applies.
     if is_blank(data.get('pool')):
         data['pool'] = shared.get('pool')
+    if is_blank(data.get('file_delivery')):
+        data['file_delivery'] = shared.get('file_delivery')
+    err = _resolve_file_delivery(data)
+    if err:
+        return None, _error_text(err)
     if not (data.get('hostname') or '').strip():
         return None, 'hostname is required.'
     ok, err = resolve_domain_join_from_request(data, apply_network=False)
