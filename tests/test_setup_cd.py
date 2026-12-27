@@ -99,6 +99,7 @@ def pve(monkeypatch):
     clock = [2e9]
     monkeypatch.setattr(sc, '_require_proxmox_api', lambda _vmid: fake)
     monkeypatch.setattr(sc, '_get_vm_node', lambda _vmid: 'n1')
+    monkeypatch.setattr(sc, 'read_guest_file', lambda *_a, **_k: None)
     # Its own clock: the workflow helper replaces time.sleep for every module.
     monkeypatch.setattr(sc, 'time', SimpleNamespace(
         time=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)))
@@ -183,6 +184,10 @@ def test_cd_holds_the_files_and_a_script_that_checks_them(app, pve, cd):
             r"'C:\Windows\System32\Sysprep\unattended.xml'") in script
     assert f"(Read-Checked 'SETUP.BIN' {len(setup)})" in script
     assert PASSWORD not in script and '{{' not in script
+    # A read-only file of the template must not stop the build.
+    assert script.index("SetAttributes($path, 'Normal')") < script.index('WriteAllBytes($path')
+    assert "Remove-ItemProperty -Path 'HKLM:\\SOFTWARE\\GuestOS' -Name $name" in script
+    assert 'SetupStatus' in script
     # Sysprep may start only after this build was claimed.
     assert script.index("'CreateNew'") < script.index('Start-Process')
 
@@ -237,6 +242,15 @@ def test_removing_an_unused_cd_does_nothing(pve):
 
 def _run(cd):
     cd.run(lambda _msg: None)
+
+
+def test_state_file_is_polled_after_the_script_starts(pve, cd, monkeypatch):
+    sent = _guest(monkeypatch, ['state starting'])
+    states = ['copying', 'sysprep']
+    monkeypatch.setattr(sc, 'read_guest_file', lambda *_a, **_k: states.pop(0))
+    _run(cd)
+    assert len(sent) == 1
+    assert states == []
 
 
 def test_lost_replies_do_no_harm(pve, cd, monkeypatch):

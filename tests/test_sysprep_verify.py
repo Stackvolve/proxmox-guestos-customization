@@ -354,6 +354,7 @@ def test_is_domain_join_failed_marker():
 
 
 def test_read_join_diag_missing_and_text(monkeypatch):
+    monkeypatch.setattr(sv, 'read_guest_file_result', lambda *_a, **_k: (None, True))
     monkeypatch.setattr(sv, 'run_command_in_guest', lambda *_a, **_k: 'MISSING\n')
     assert sv._read_join_diag(1) is None
     monkeypatch.setattr(

@@ -54,6 +54,7 @@ def test_write_file_to_guest_falls_back_to_exec(monkeypatch):
     assert len(calls) == 1
     assert base64.b64encode(payload).decode() in calls[0]
     assert 'WriteAllBytes' in calls[0]
+    assert "SetAttributes" in calls[0]
 
 
 def test_write_file_to_guest_chunks_large_payload_via_file_write(monkeypatch):
@@ -103,6 +104,7 @@ def test_write_file_to_guest_exec_fallback_chunks(monkeypatch):
     assert len(calls) >= 3
     assert any('Set-Content' in c and '.guestos.b64' in c for c in calls)
     assert any('Add-Content' in c for c in calls)
+    assert any('SetAttributes' in c and 'WriteAllBytes' in c for c in calls)
     full_b64 = base64.b64encode(payload).decode()
     assert not any(full_b64 in c for c in calls)
 

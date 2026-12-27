@@ -24,6 +24,8 @@ function Write-Checked([byte[]]$bytes, [string]$path) {
     New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
     for ($try = 1; ; $try++) {
         try {
+            # Windows refuses to overwrite a read-only or hidden file.
+            if (Test-Path -LiteralPath $path) { [IO.File]::SetAttributes($path, 'Normal') }
             [IO.File]::WriteAllBytes($path, $bytes)
             $same = [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -ceq [Convert]::ToBase64String($bytes)
             if (-not $same) { throw "$path is not what was written" }
@@ -52,6 +54,9 @@ try {
     # The copy that survives specialize (see _write_sysprep_files).
     $setup = [Convert]::ToBase64String((Read-Checked '{{ setup.name }}' {{ setup.size }}))
     New-Item -Path 'HKLM:\SOFTWARE\GuestOS' -Force | Out-Null
+    foreach ($name in 'SetupStatus', 'SetupDetail', 'SetupJoinMethod', 'SetupJoinError', 'SetupUtc') {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\GuestOS' -Name $name -ErrorAction SilentlyContinue
+    }
     New-ItemProperty -Path 'HKLM:\SOFTWARE\GuestOS' -Name SetupPs1B64 -PropertyType String -Value $setup -Force | Out-Null
 
     $claim = [IO.File]::Open("$base.claim", 'CreateNew')

@@ -185,6 +185,24 @@ function Remove-GuestOsOobeProfiles([int]$Attempts = 1) {
         if ($i -lt $Attempts) { Start-Sleep -Seconds 10 }
     }
 }
+function Disable-GuestOsUserOobe {
+    # Machine OOBE can already be complete while the first real logon still
+    # starts CloudExperienceHost (LaunchUserOobe / FRX). That User OOBE pass
+    # then logs the session off, so the operator has to sign in twice.
+    # LaunchUserOOBE=0 skips that first-logon experience.
+    # Defined here so the pending_reboot early-exit path can call it: that
+    # path exits before later function definitions in this script.
+    try {
+        $oobe = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE'
+        if (-not (Test-Path -LiteralPath $oobe)) {
+            New-Item -Path $oobe -Force | Out-Null
+        }
+        Set-ItemProperty -Path $oobe -Name LaunchUserOOBE -Value 0 -Type DWord -ErrorAction Stop
+        Write-Output "setup.ps1: User OOBE skipped for the first sign-in (LaunchUserOOBE=0)."
+    } catch {
+        Write-Output "setup.ps1: Could not skip User OOBE: $($_.Exception.Message)"
+    }
+}
 function Invoke-GuestOsHidden([string]$CommandLine) {
     # wscript.exe is a Windows-subsystem host; Run style 0 creates no console.
     $vbs = 'C:\Windows\System32\GuestOS-RunHidden.vbs'
@@ -259,6 +277,7 @@ if (Test-GuestOsPendingReboot) {
     Write-Output "setup.ps1: pending_reboot observed -- marking setup done."
     Remove-GuestOsOobeProfiles -Attempts 3
     Restore-GuestOsStorePolicy
+    Disable-GuestOsUserOobe
     Write-GuestOsSetupMarker -Status done -Detail 'ok-after-reboot'
     Scrub-GuestOsSetupArtifacts
     Disable-GuestOsSetupTask
@@ -784,6 +803,7 @@ function Wait-GuestOsOobeSessionEnd([int]$TimeoutSeconds = 600) {
 # Called bare: Write-Output inside them is their log, which "$null =" would discard.
 Wait-GuestOsOobeComplete
 Wait-GuestOsOobeSessionEnd
+Disable-GuestOsUserOobe
 
 # --- Local accounts --------------------------------------------------------
 # Sysprep /generalize does NOT remove accounts that existed on the template
@@ -1101,6 +1121,7 @@ if ($joined) {
     $joinClass = 'other'
     if ($lastJoinErr -match '^([^:]+):') { $joinClass = $Matches[1] }
     Write-GuestOsSetupMarker -Status done -Detail ("domain-join-failed:" + $joinClass)
+    Disable-GuestOsUserOobe
     Scrub-GuestOsSetupArtifacts
     Disable-GuestOsSetupTask
     Clear-GuestOsWinlogonSecrets
@@ -1140,6 +1161,7 @@ if ($pagefileLetter) {
 {% endif %}
 } else {
     Write-GuestOsSetupMarker -Status done -Detail 'ok'
+    Disable-GuestOsUserOobe
     Scrub-GuestOsSetupArtifacts
     Disable-GuestOsSetupTask
     Clear-GuestOsWinlogonSecrets

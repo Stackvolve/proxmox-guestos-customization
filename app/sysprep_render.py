@@ -353,8 +353,27 @@ _REGISTER_SETUP_CMD = (
 
 # Keep RunSynchronous Path short: inline `reg add` + wscript wrapper exceeded
 # the specialize SMI limit (~259 chars → 0x80220005 "answer file is invalid").
+# A template that was itself customized still has the marker files of that run:
+# setup.ps1 would skip its work and the job would read the old result. They are
+# deleted before Sysprep, and again in specialize in case that command got lost
+# (specialize alone is too late: the guest agent answers before it on Windows 11).
+# Name the files: agent-pin.* lives there too.
+_OLD_MARKERS = tuple(
+    f'{folder}\\GuestOS\\{name}'
+    for folder in ('C:\\ProgramData', 'C:\\Windows')
+    for name in ('setup.done', 'setup.failed', 'setup.pending_reboot', 'join-diag.txt')
+)
+# setup.ps1 also skips work when this key still says done.
+_OLD_SETUP_VALUES = (
+    'SetupStatus', 'SetupDetail', 'SetupJoinMethod', 'SetupJoinError', 'SetupUtc',
+)
 _SPECIALIZE_CMD_HEAD = (
     '@echo off\r\n'
+    + ''.join(f'del /f /q "{path}" 2>nul\r\n' for path in _OLD_MARKERS)
+    + ''.join(
+        f'reg delete "HKLM\\SOFTWARE\\GuestOS" /v {name} /f >nul 2>&1\r\n'
+        for name in _OLD_SETUP_VALUES
+    ) +
     'net user Administrator /active:yes\r\n'
     'reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\OOBE" '
     '/v UnattendCreatedUser /t REG_DWORD /d 1 /f\r\n'
@@ -428,6 +447,23 @@ def _start_sysprep_from_cd(cd, unattended_xml, setup_ps1, setup_complete, *, dat
     files.append((r'C:\GuestOS\setup.ps1', setup_ps1))
     cd.insert(files, setup_ps1)
     cd.run(on_progress)
+
+
+def _delete_old_markers(vmid):
+    """Delete setup markers left in the template. Call before Sysprep starts."""
+    deletes = ' & '.join(f'del /f /q "{path}" 2>nul' for path in _OLD_MARKERS)
+    regs = ' & '.join(
+        f'reg delete "HKLM\\SOFTWARE\\GuestOS" /v {name} /f 2>nul'
+        for name in _OLD_SETUP_VALUES
+    )
+    try:
+        # A list, so proxmoxer does not shlex-split the line and drop the
+        # backslashes or the quotes around each path.
+        run_command_in_guest(
+            vmid, ['cmd.exe', '/c', f'{deletes} & {regs} & exit 0'],
+            retries=3, retry_delay=5)
+    except Exception as e:  # noqa: BLE001
+        logging.warning('VM %s: old setup markers not deleted before Sysprep: %s', vmid, e)
 
 
 def _write_sysprep_files(

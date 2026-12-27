@@ -51,6 +51,9 @@ AutoLogon / FirstLogonCommands. Markers:
 - `setup.pending_reboot` — pagefile or domain join scheduled a reboot; verify keeps waiting until `setup.done` after the next AtStartup task run
 - `setup.lock` / transcript — concurrent run / debugging
 
+Marker files and `join-diag.txt` left in a template that was itself customized are
+deleted before Sysprep starts, and again during specialize (`GuestOS-Specialize.cmd`).
+
 **Domain-join preflight:** When `join_domain` is true, admit/worker probe configured
 `dns_servers` (and resolved `domain_name`) on TCP 53/88/389 before clone so a
 powered-off DC fails fast instead of after Sysprep.

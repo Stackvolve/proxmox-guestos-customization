@@ -23,6 +23,7 @@ from app.proxmox import (
     _require_proxmox_api,
     _run_command_in_guest_once,
     ProxmoxUnavailableError,
+    read_guest_file,
 )
 
 TASK_NAME = 'GuestOS-SetupCD'
@@ -120,6 +121,8 @@ class SetupCd:
         self.vmid = vmid
         try:
             self.node = _get_vm_node(vmid)
+            if not self.node:
+                raise SetupCdUnusable(f'VM {vmid} not found')
             if not self.storage:
                 raise SetupCdUnusable('WINDOWS_FILES_STORAGE is not set')
             config = self._vm().config.get() or {}
@@ -132,6 +135,8 @@ class SetupCd:
                     raise SetupCdUnusable('the VM has no free CD drive')
                 self._vm().config.set(**{free: 'none,media=cdrom'})
                 self.slot, self.added_drive = free, True
+        except ProxmoxUnavailableError:
+            raise
         except Exception as e:  # noqa: BLE001
             raise SetupCdUnusable(_reason(e)) from e
 
@@ -170,6 +175,8 @@ class SetupCd:
                 'Uploading the setup CD',
             )
             self._vm().config.set(**{self.slot: f'{self.volume},media=cdrom'})
+        except ProxmoxUnavailableError:
+            raise
         except Exception as e:  # noqa: BLE001
             raise SetupCdUnusable(_reason(e)) from e
 
@@ -217,6 +224,14 @@ class SetupCd:
         found = re.search(r'GUESTOS_CD (\S[^\r\n]*)', out)
         return found[1].strip() if found else None
 
+    def _read_state(self):
+        """The CD script's state file, or None when it cannot be read yet."""
+        text = read_guest_file(self.vmid, f'{self.base}.state')
+        if text is None:
+            return None
+        state = ' '.join(text.split())
+        return state or None
+
     def _start_script(self):
         # Safe to send again after a lost reply: only the first one starts the task.
         return (
@@ -263,13 +278,18 @@ class SetupCd:
         """
         began = time.time()
         first_state = problem = None
+        started = False
         while time.time() - began < _ANSWER_SECONDS:
             if self._stopped():
                 return
-            answer = self._ask(self._start_script())
             now = time.time()
-            state = answer[len('state '):] if (answer or '').startswith('state ') else None
+            state = self._read_state() if started else None
+            answer = None
+            if state is None:
+                answer = self._ask(self._start_script())
+                state = answer[len('state '):] if (answer or '').startswith('state ') else None
             if state is not None:
+                started = True
                 first_state = first_state or now
                 if state.startswith('sysprep'):
                     return
