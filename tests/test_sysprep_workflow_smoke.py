@@ -161,6 +161,7 @@ def _patch_workflow_side_effects(monkeypatch, *, clone_vmid=9055, fail_clone=Fal
     monkeypatch.setattr(ca, 'remediate_unprovisioned_apps', _remediate)
     monkeypatch.setattr(ca, '_ensure_server_product_key', lambda data, vmid: None)
     monkeypatch.setattr(ca, '_write_sysprep_files', _write_files)
+    monkeypatch.setattr(ca, '_delete_old_markers', lambda vmid: calls['order'].append('old_markers'))
     monkeypatch.setattr(ca, 'run_shutdown_command_in_guest', _run_shutdown)
     monkeypatch.setattr(ca, '_complete_sysprep_power_cycle', _power_cycle)
     monkeypatch.setattr(ca, '_verify_sysprep_result', _verify)
@@ -446,6 +447,7 @@ def test_sysprep_workflow_blocks_store_updates_before_sysprep_files(app, monkeyp
     assert 'Store auto-update blocked' in log
     assert calls['appx'] == [9075]
     assert calls['order'].index('appx') < calls['order'].index('write_files')
+    assert calls['order'].index('old_markers') < calls['order'].index('write_files')
     assert calls['remediate'] == []  # Sysprep passed: nothing removed
 
 

@@ -123,6 +123,58 @@ def test_unattend_evaluation_skips_product_key_and_marks_oobe():
     assert 'FilterAdministratorToken' in spec
 
 
+def test_specialize_deletes_markers_left_in_the_template():
+    for evaluation in (False, True):
+        lines = _specialize_cmd_bytes(evaluation).decode().split('\r\n')
+        deleted = [ln for ln in lines if ln.startswith('del ')]
+        cleared = [ln for ln in lines if ln.startswith('reg delete ')]
+        assert deleted == [
+            f'del /f /q "{folder}\\GuestOS\\{name}" 2>nul'
+            for folder in (r'C:\ProgramData', r'C:\Windows')
+            for name in ('setup.done', 'setup.failed', 'setup.pending_reboot', 'join-diag.txt')
+        ]
+        assert cleared == [
+            f'reg delete "HKLM\\SOFTWARE\\GuestOS" /v {name} /f >nul 2>&1'
+            for name in (
+                'SetupStatus', 'SetupDetail', 'SetupJoinMethod', 'SetupJoinError', 'SetupUtc',
+            )
+        ]
+        assert lines[0] == '@echo off' and lines[1:9] == deleted and lines[9:14] == cleared
+        assert lines[-2:] == ['exit /b 0', '']
+    with flask_app.app_context():
+        xml, _ps1, _cmd = _render_sysprep_files(_base_data())
+    xml = xml.decode()
+    # Before the setup task exists, so a new marker is never deleted.
+    assert xml.index('GuestOS-Specialize.cmd</Path>') < xml.index('GuestOS-RegisterSetup.cmd</Path>')
+
+
+def test_old_markers_are_deleted_before_sysprep(monkeypatch):
+    import app.sysprep_render as sr
+
+    sent = []
+    monkeypatch.setattr(sr, 'run_command_in_guest', lambda vmid, cmd, **_k: sent.append((vmid, cmd)))
+    sr._delete_old_markers(7)
+    (vmid, command), = sent
+    # A list keeps the quoted paths; a string would be shlex-split by proxmoxer.
+    assert vmid == 7 and command[:2] == ['cmd.exe', '/c'] and len(command) == 3
+    assert command[2].split(' & ') == [
+        f'del /f /q "{folder}\\GuestOS\\{name}" 2>nul'
+        for folder in (r'C:\ProgramData', r'C:\Windows')
+        for name in ('setup.done', 'setup.failed', 'setup.pending_reboot', 'join-diag.txt')
+    ] + [
+        f'reg delete "HKLM\\SOFTWARE\\GuestOS" /v {name} /f 2>nul'
+        for name in (
+            'SetupStatus', 'SetupDetail', 'SetupJoinMethod', 'SetupJoinError', 'SetupUtc',
+        )
+    ] + ['exit 0']
+
+    def _lost(*_a, **_k):
+        raise Exception('QEMU guest agent is not running')
+
+    monkeypatch.setattr(sr, 'run_command_in_guest', _lost)
+    sr._delete_old_markers(7)  # specialize deletes them again: not worth failing the build
+
+
 def test_unattend_runsynchronous_paths_fit_specialize_limit():
     for evaluation in (False, True):
         data = _base_data()
@@ -582,6 +634,14 @@ def test_setup_ps1_waits_for_oobe_before_accounts_and_join():
     session_wait = ps1.index('\nWait-GuestOsOobeSessionEnd\n')
     assert wait_call < session_wait < ps1.index('Close-GuestOsUserSessions -Names')
     assert "'^defaultuser\\d+$'" in ps1
+    # First real logon still starts User OOBE unless LaunchUserOOBE is cleared
+    # after machine OOBE; that pass logs the session off.
+    skip_user_oobe = ps1.index('\nDisable-GuestOsUserOobe\n', session_wait)
+    assert session_wait < skip_user_oobe < ps1.index('Close-GuestOsUserSessions -Names')
+    assert 'LaunchUserOOBE' in ps1
+    # The post-reboot path exits before later definitions, so the helper
+    # must already exist when that path runs.
+    assert ps1.index('function Disable-GuestOsUserOobe') < ps1.index('pending_reboot observed')
     assert ps1.index('Close-GuestOsUserSessions -Names') < ps1.index('Remove-LocalUser -Name')
     assert wait_call < ps1.index('Add-Computer -DomainName')
     assert "cmd.exe /c 'quser 2>nul'" in ps1
@@ -603,6 +663,8 @@ def test_setup_ps1_workgroup_also_waits_for_oobe():
     assert 'Remove-GuestOsOobeProfiles -Attempts 6' in ps1
     after_reboot = ps1.split("pending_reboot observed", 1)[1].split('exit 0', 1)[0]
     assert 'Remove-GuestOsOobeProfiles' in after_reboot
+    assert 'Disable-GuestOsUserOobe' in after_reboot
+    assert ps1.index('function Disable-GuestOsUserOobe') < ps1.index('pending_reboot observed')
 
 
 def test_domain_join_packs_credentials_as_base64_json():

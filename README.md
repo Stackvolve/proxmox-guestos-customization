@@ -4,8 +4,20 @@
 [![Security](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/security.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/security.yml)
 [![CodeQL](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/codeql.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/codeql.yml)
 
-**Current release: [2.11.2](VERSION)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
+**Current release: [2.12.0](VERSION)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
 
+> **2.12.0 — Windows setup is more reliable, and first sign-in stays logged on.**
+> Windows builds put the setup files on a small CD by default once
+> `WINDOWS_FILES_STORAGE` is set, so a lost guest-agent reply no longer stalls
+> Sysprep. A template that was itself customized no longer leaves old
+> `setup.done` markers that skip the new run. First sign-in skips User OOBE
+> (`LaunchUserOOBE=0`), so the operator does not have to log on twice.
+> Verify reads setup markers with native file-read, quotes Windows paths so
+> backslashes survive, and treats a short Proxmox outage as unavailable rather
+> than a missing VM. Starts can name a Proxmox resource `pool`. Lab-checked on
+> Win11, Server 2019, and Server 2025 Standard (DHCP + AD, and disks).
+> `.env.example` now lists the new settings, including `WINDOWS_AGENT_PIN`.
+>
 > **2.11.2 — repeated starts no longer create a second VM.** Two overlapping
 > starts with the same `request_id` now create one job. The second gets HTTP
 > 409 with `in_progress: true` and a `Retry-After` header; repeat it later with
@@ -148,7 +160,7 @@ cp .env.example .env
 # Compose HTTPS: GUESTOS_TLS_HOST, BEHIND_REVERSE_PROXY=True; set PRIMARY_BRIDGE to your PVE bridge.
 chmod +x deploy/caddy/gen-selfsigned.sh
 ./deploy/caddy/gen-selfsigned.sh "$GUESTOS_TLS_HOST"   # lab self-signed; use real certs in prod
-export GUESTOS_VERSION=2.11.2   # pin a release; or omit for :latest
+export GUESTOS_VERSION=2.12.0   # pin a release; or omit for :latest
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 curl -fsS "https://${GUESTOS_TLS_HOST}/api/version"
@@ -212,7 +224,7 @@ when pulling.
 ```bash
 # Connected machine (force amd64 even on Apple Silicon / ARM builders)
 PLATFORM=linux/amd64
-VER=2.11.2
+VER=2.12.0
 docker pull --platform "$PLATFORM" "ghcr.io/stackvolve/proxmox-guestos-customization:${VER}"
 docker pull --platform "$PLATFORM" redis:7-alpine
 # optional if using Compose Caddy:

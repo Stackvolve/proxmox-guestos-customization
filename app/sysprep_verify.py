@@ -8,6 +8,8 @@ from app import app
 from app.proxmox import (
     get_proxmox_api,
     _get_vm_node,
+    read_guest_file,
+    read_guest_file_result,
     run_command_in_guest,
     write_file_to_guest,
 )
@@ -166,6 +168,11 @@ def _guestos_reg_value(vmid, name):
             f'cmd.exe /c reg query "HKLM\\SOFTWARE\\GuestOS" /v {name}',
         ) or ''
     except Exception as e:  # noqa: BLE001
+        msg = str(e).lower()
+        # The key is written only when setup.ps1 finishes a step. Until then
+        # every poll would otherwise log a missing value as a failure.
+        if 'unable to find' in msg or 'cannot find' in msg:
+            return None
         app.logger.info(f"VM {vmid} setup registry {name} read failed: {e}")
         return None
     for line in out.splitlines():
@@ -204,8 +211,14 @@ def _guest_setup_marker(vmid):
         # Intentional pagefile/domain reboot — keep waiting for final done.
         return 'pending_reboot', _reg_value('SetupDetail') or 'pending'
 
+    file_marker = _guest_setup_marker_files(vmid)
+    if file_marker is not None:
+        return file_marker
+
+    # The whole line after /c is one quoted argument: the Proxmox client splits
+    # commands like a shell, which drops backslashes outside double quotes.
     cmd = (
-        'cmd.exe /c '
+        'cmd.exe /c "'
         'if exist C:\\ProgramData\\GuestOS\\setup.failed '
         '(echo FAILED& type C:\\ProgramData\\GuestOS\\setup.failed) '
         'else if exist C:\\Windows\\GuestOS\\setup.failed '
@@ -218,7 +231,7 @@ def _guest_setup_marker(vmid):
         '(echo PENDING& type C:\\ProgramData\\GuestOS\\setup.pending_reboot) '
         'else if exist C:\\Windows\\GuestOS\\setup.pending_reboot '
         '(echo PENDING& type C:\\Windows\\GuestOS\\setup.pending_reboot) '
-        'else (echo MISSING)'
+        'else (echo MISSING)"'
     )
     try:
         out = (run_command_in_guest(vmid, cmd) or '').strip()
@@ -237,6 +250,29 @@ def _guest_setup_marker(vmid):
     if head.startswith('PENDING'):
         return 'pending_reboot', detail
     return None, None
+
+
+def _guest_setup_marker_files(vmid):
+    """File markers via native file-read.
+
+    Returns ``(state, detail)`` when file-read works, including ``(None, None)``
+    when no marker file is there yet. Returns None when file-read is denied so
+    the caller can fall back to guest-exec.
+    """
+    saw_api = False
+    for folder in ('C:/ProgramData/GuestOS', 'C:/Windows/GuestOS'):
+        for name, state in (
+            ('setup.failed', 'failed'),
+            ('setup.done', 'done'),
+            ('setup.pending_reboot', 'pending_reboot'),
+        ):
+            text, denied = read_guest_file_result(vmid, f'{folder}/{name}')
+            if denied:
+                return None
+            saw_api = True
+            if text is not None:
+                return state, text.strip() or None
+    return (None, None) if saw_api else None
 
 
 def _is_domain_join_failed_marker(setup_detail):
@@ -260,13 +296,25 @@ JOIN_DIAG_MAX_CHARS = 2400
 
 def _read_join_diag(vmid):
     """Return GuestOS join-diag.txt text, or None if missing."""
+    saw_api = False
+    for folder in ('C:/ProgramData/GuestOS', 'C:/Windows/GuestOS'):
+        text, denied = read_guest_file_result(vmid, f'{folder}/join-diag.txt')
+        if denied:
+            break
+        saw_api = True
+        if text is not None:
+            text = text.strip()
+            return text[:JOIN_DIAG_MAX_CHARS] if text else None
+    if saw_api:
+        return None
+    # One quoted argument, for the same reason as in _guest_setup_marker.
     cmd = (
-        'cmd.exe /c '
+        'cmd.exe /c "'
         'if exist C:\\ProgramData\\GuestOS\\join-diag.txt '
         '(type C:\\ProgramData\\GuestOS\\join-diag.txt) '
         'else if exist C:\\Windows\\GuestOS\\join-diag.txt '
         '(type C:\\Windows\\GuestOS\\join-diag.txt) '
-        'else (echo MISSING)'
+        'else (echo MISSING)"'
     )
     try:
         out = (run_command_in_guest(vmid, cmd) or '').strip()

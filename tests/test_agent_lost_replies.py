@@ -4,6 +4,7 @@ import hashlib
 import re
 
 import pytest
+import requests
 
 import app.proxmox as px
 
@@ -184,3 +185,36 @@ def test_a_command_that_was_ended_says_so(status):
     status['answers'] = [{'exited': 1}, 'Agent error: PID lld does not exist']
     with pytest.raises(Exception, match='without an exit code'):
         px._run_command_in_guest_once(155, 'x')
+
+
+# --- Proxmox drops the connection (Windows 11, VMID 133) -------------------------
+
+DROPPED = "('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"
+
+
+def test_a_dropped_connection_does_not_end_the_build(monkeypatch):
+    answers = [requests.exceptions.ConnectionError(DROPPED), 'done']
+
+    def _once(vmid, command):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(px, '_run_command_in_guest_once', _once)
+    monkeypatch.setattr(px, 'wait_for_guest_agent', lambda *a, **k: None)
+    assert px.run_command_in_guest(133, 'hostname') == 'done'
+
+
+def test_a_file_that_arrived_before_the_connection_dropped_is_not_sent_again(guest):
+    guest.update(errors=[DROPPED], states=['complete'])
+    px.write_file_to_guest(133, b'x', PATH)
+    assert _counts(guest) == (1, 0, 0)
+
+
+def test_a_read_only_file_is_made_writable_first(monkeypatch):
+    sent = []
+    monkeypatch.setattr(px, 'run_command_in_guest', lambda vmid, command: sent.append(command))
+    px._ensure_guest_parent_dir(133, PATH)
+    assert f"try {{ [IO.File]::SetAttributes('{PATH}', 'Normal') }} catch {{}}; exit 0\"" in sent[0]
+    assert "$ErrorActionPreference='Stop'; New-Item" in sent[0]  # a folder that cannot be created still fails

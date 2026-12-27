@@ -534,19 +534,47 @@ def get_network_bridges():
             by_iface[iface] = network
     return [by_iface[k] for k in sorted(by_iface.keys())]
 
-def _get_vm_node(vmid):
-    """Node of a VM; None when it does not exist or Proxmox cannot be reached.
+def _is_transient_pve_error(exc):
+    """True when Proxmox closed the connection or did not answer for a moment."""
+    msg = str(exc).lower()
+    return (
+        'connection aborted' in msg
+        or 'connection refused' in msg
+        or 'connection reset' in msg
+        or 'remote end closed' in msg
+        or 'timed out' in msg
+        or 'timeout' in msg
+        or 'temporarily unavailable' in msg
+    )
 
-    For work on a clone. The checks before a start must tell those two apart, so
-    they use ``_find_cluster_vm``.
+
+def _get_vm_node(vmid):
+    """Node of a VM, or None when the cluster has no such VM.
+
+    A short Proxmox connection drop is retried. If Proxmox still cannot be
+    asked, this raises ``ProxmoxUnavailableError``: that is not the same as a
+    missing VM. The checks before a start use ``_find_cluster_vm``.
     """
     proxmox = get_proxmox_api()
     if not proxmox:
-        return None
-    for vm in proxmox.cluster.resources.get(type='vm'):
-        if str(vm.get('vmid')) == str(vmid):
-            return vm.get('node')
-    return None
+        raise _proxmox_unavailable(vmid, 'no connection')
+    last_err = None
+    for attempt in range(1, 4):
+        try:
+            for vm in proxmox.cluster.resources.get(type='vm'):
+                if str(vm.get('vmid')) == str(vmid):
+                    return vm.get('node')
+            return None
+        except Exception as e:
+            last_err = e
+            if not _is_transient_pve_error(e) or attempt == 3:
+                raise _proxmox_unavailable(vmid, e) from None
+            logging.warning(
+                'Could not list VMs from Proxmox (attempt %s/3): %s',
+                attempt, type(e).__name__,
+            )
+            time.sleep(2)
+    raise _proxmox_unavailable(vmid, last_err)
 
 def get_primary_mac_address(vmid, node=None, proxmox=None):
     """Return the MAC address of the VM's primary NIC (net0), or None.
@@ -557,7 +585,10 @@ def get_primary_mac_address(vmid, node=None, proxmox=None):
     proxmox = proxmox or get_proxmox_api()
     if not proxmox:
         return None
-    node = node or _get_vm_node(vmid)
+    try:
+        node = node or _get_vm_node(vmid)
+    except ProxmoxUnavailableError:
+        return None
     if not node:
         return None
     try:
@@ -607,7 +638,11 @@ def set_lifecycle_tag(vmid, lifecycle_tag, extra_tags=None):
     On ``lifecycle-ready``, also clear sticky ``failed-customization`` so a
     later successful re-customize does not leave a permanent failure tag.
     """
-    node = _get_vm_node(vmid)
+    try:
+        node = _get_vm_node(vmid)
+    except ProxmoxUnavailableError as e:
+        logging.warning('VM %s lifecycle tag %s skipped: %s', vmid, lifecycle_tag, e)
+        return False, str(e)
     if not node:
         return False, f"VM {vmid} not found."
     tags = [lifecycle_tag]
@@ -622,7 +657,10 @@ def rename_vm(vmid, name):
     proxmox = get_proxmox_api()
     if not proxmox:
         return False, "Failed to connect to Proxmox."
-    node = _get_vm_node(vmid)
+    try:
+        node = _get_vm_node(vmid)
+    except ProxmoxUnavailableError as e:
+        return False, str(e)
     if not node:
         return False, f"VM {vmid} not found."
     try:
@@ -661,7 +699,10 @@ def get_vm_nic_macs(vmid):
     proxmox = get_proxmox_api()
     if not proxmox:
         return []
-    node = _get_vm_node(vmid)
+    try:
+        node = _get_vm_node(vmid)
+    except ProxmoxUnavailableError:
+        return []
     if not node:
         return []
     cfg = proxmox.nodes(node).qemu(vmid).config.get() or {}
@@ -1629,13 +1670,15 @@ def wait_for_guest_agent(
 
 
 def _is_transient_agent_error(exc):
-    """True when Proxmox reports the guest agent is temporarily unavailable."""
+    """True when the guest agent, or the connection to Proxmox, failed for a moment."""
     msg = str(exc).lower()
     return (
         'guest agent' in msg
         or 'not running' in msg
         or 'timeout' in msg
         or 'connection refused' in msg
+        # Proxmox closed the connection without an answer.
+        or 'connection aborted' in msg
     )
 
 
@@ -1669,13 +1712,76 @@ def _guest_agent_is_up(proxmox, node, vmid):
 _FILE_WRITE_MAX = 45 * 1024
 
 
+def read_guest_file(vmid, path):
+    """Text of a guest file via native ``agent/file-read``, or None if unread.
+
+    A missing file, a denied ACL, or a lost reply all return None so the caller
+    can fall back to guest-exec. Paths may use ``\\`` or ``/``.
+    """
+    text, _denied = read_guest_file_result(vmid, path)
+    return text
+
+
+def read_guest_file_result(vmid, path):
+    """``(text, denied)`` from native file-read.
+
+    ``denied`` is True when the ACL or API refused file-read, so the caller
+    should stop probing and use guest-exec. A missing file is ``(None, False)``.
+    """
+    proxmox = get_proxmox_api()
+    if not proxmox:
+        return None, True
+    try:
+        node = _get_vm_node(vmid)
+        if not node:
+            return None, False
+        data = proxmox.nodes(node).qemu(vmid).agent('file-read').get(
+            file=str(path).replace('\\', '/'),
+        )
+    except ProxmoxUnavailableError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        msg = str(e).lower()
+        denied = (
+            'permission' in msg
+            or '403' in msg
+            or 'not allowed' in msg
+            or 'file-read' in msg and 'unsupported' in msg
+        )
+        logging.debug('VM %s: file-read %s unavailable: %s', vmid, path, e)
+        return None, denied
+    if not isinstance(data, dict):
+        return None, False
+    content = data.get('content')
+    if content is None:
+        return None, False
+    if isinstance(content, bytes):
+        return content.decode('utf-8', errors='replace'), False
+    text = str(content)
+    try:
+        decoded = base64.b64decode(text, validate=True)
+        # PVE returns canonical base64. Plain guest text such as "starting"
+        # can also decode, so keep it unless re-encoding matches.
+        if decoded and base64.b64encode(decoded).decode('ascii') == text.strip():
+            return decoded.decode('utf-8', errors='replace'), False
+    except Exception:  # noqa: BLE001
+        pass
+    return text, False
+
+
 def _ensure_guest_parent_dir(vmid, file_path):
-    """Create the parent directory for ``file_path`` inside the guest."""
+    """Create the parent directory for ``file_path`` inside the guest.
+
+    A file that is already there loses its read-only and hidden attributes:
+    Windows refuses to overwrite it otherwise.
+    """
     run_command_in_guest(
         vmid,
-        "powershell -NoProfile -Command \""
+        "powershell -NoProfile -Command \"$ErrorActionPreference='Stop'; "
         f"New-Item -ItemType Directory -Force -Path (Split-Path -Path '{file_path}' -Parent) "
-        f"| Out-Null\"",
+        f"| Out-Null; try {{ [IO.File]::SetAttributes('{file_path}', 'Normal') }} catch {{}}; "
+        # A file that does not exist yet must not count as a failure.
+        "exit 0\"",
     )
 
 
@@ -2005,6 +2111,7 @@ def _write_file_to_guest_via_exec_once(vmid, raw, file_path):
         command = (
             "powershell -NoProfile -Command \""
             f"New-Item -ItemType Directory -Force -Path (Split-Path -Path '{file_path}' -Parent) | Out-Null; "
+            f"try {{ [IO.File]::SetAttributes('{file_path}', 'Normal') }} catch {{}}; "
             f"[System.IO.File]::WriteAllBytes('{file_path}', "
             f"[System.Convert]::FromBase64String('{content_b64}'))\""
         )
@@ -2031,6 +2138,7 @@ def _write_file_to_guest_via_exec_once(vmid, raw, file_path):
         vmid,
         "powershell -NoProfile -Command \""
         f"$b = Get-Content -LiteralPath '{b64_path}' -Raw; "
+        f"try {{ [IO.File]::SetAttributes('{file_path}', 'Normal') }} catch {{}}; "
         f"[System.IO.File]::WriteAllBytes('{file_path}', "
         f"[System.Convert]::FromBase64String($b)); "
         f"Remove-Item -LiteralPath '{b64_path}' -Force -ErrorAction SilentlyContinue\"",
@@ -2104,6 +2212,7 @@ def write_file_to_guest(vmid, content, file_path, *, held_ok=False):
                 "$ErrorActionPreference='Stop'; "
                 f"$parts=@({joined}); "
                 "$out=@(); foreach($p in $parts){ $out += [IO.File]::ReadAllBytes($p) }; "
+                f"try {{ [IO.File]::SetAttributes('{file_path}', 'Normal') }} catch {{}}; "
                 f"[IO.File]::WriteAllBytes('{file_path}', [byte[]]$out); "
                 "foreach($p in $parts){ Remove-Item -LiteralPath $p -Force "
                 "-ErrorAction SilentlyContinue }\""

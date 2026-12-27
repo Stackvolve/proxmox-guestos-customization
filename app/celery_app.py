@@ -44,6 +44,7 @@ from app.sysprep_render import (
     _validate_sysprep_network,
     _prepare_domain_join,
     _render_sysprep_files,
+    _delete_old_markers,
     _start_sysprep_from_cd,
     _write_sysprep_files,
     _ensure_server_product_key,
@@ -508,6 +509,7 @@ def sysprep_workflow_task(self, task_id, data):
                 _ensure_server_product_key(data, new_vmid)
                 # Re-render after MAC attach + optional Server GVLK injection.
                 unattended_xml, setup_ps1, setup_complete = _render_sysprep_files(data)
+                _delete_old_markers(new_vmid)
                 if use_cd:
                     update_task_progress(task_id, 82, "Setup files: putting them on a CD for this VM...")
                     try:
@@ -738,6 +740,16 @@ def sysprep_verify_task(self, task_id, vmid, data):
                 vmid=vmid,
                 hostname=hostname,
                 error_code='time_limit',
+                data=data,
+            )
+        except ProxmoxUnavailableError as e:
+            app.logger.error("Verify task %s failed: %s", task_id, e)
+            _fail_sysprep_task(
+                task_id,
+                str(e),
+                vmid=vmid,
+                hostname=hostname,
+                error_code='proxmox_unavailable',
                 data=data,
             )
         except Exception as e:
@@ -1014,6 +1026,16 @@ def linux_verify_task(self, task_id, vmid, data):
                 vmid=vmid,
                 hostname=hostname,
                 error_code='time_limit',
+                data=data,
+            )
+        except ProxmoxUnavailableError as e:
+            app.logger.error("Linux verify task %s failed: %s", task_id, e)
+            _fail_sysprep_task(
+                task_id,
+                str(e),
+                vmid=vmid,
+                hostname=hostname,
+                error_code='proxmox_unavailable',
                 data=data,
             )
         except Exception as e:

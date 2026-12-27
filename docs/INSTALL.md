@@ -340,6 +340,7 @@ Minimum production-oriented settings:
 | `PROXMOX_POOL` | Optional. Resource pool for clones whose start names no `pool`. Must exist on every remote you use. See [Least privilege with a resource pool](#least-privilege-with-a-resource-pool) |
 | `WINDOWS_FILE_DELIVERY` | `cd` (default with `WINDOWS_FILES_STORAGE`) or `agent` (default without it). See [Windows setup files on a CD](#windows-setup-files-on-a-cd) |
 | `WINDOWS_FILES_STORAGE` | Recommended for Windows. Proxmox ISO storage for those CDs. Empty (default) turns the option off |
+| `WINDOWS_AGENT_PIN` | Optional, off by default. Keep the guest agent on CPU 0 so replies are not lost with more than two CPUs. See [WINDOWS_TEMPLATE.md](WINDOWS_TEMPLATE.md#guest-agent-on-one-cpu) |
 | `BEHIND_REVERSE_PROXY` | **`True`** (Compose Caddy, or your own TLS proxy) |
 | `GUESTOS_TLS_HOST` | Public DNS name operators type in the browser |
 | `GUESTOS_API_TOKEN` | Long random; shared only with PDM `guestos.cfg` |
@@ -364,7 +365,7 @@ Compose **v2** required (see [Packages / tools](#packages--tools-guestos-host)).
 **Preferred — pull from GHCR** (image published on each `v*` release):
 
 ```bash
-export GUESTOS_VERSION=2.11.2   # pin; both 2.11.2 and v2.11.2 tags exist on GHCR
+export GUESTOS_VERSION=2.12.0   # pin; both 2.12.0 and v2.12.0 tags exist on GHCR
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 # Podman: podman compose -f docker-compose.yml -f docker-compose.ghcr.yml …

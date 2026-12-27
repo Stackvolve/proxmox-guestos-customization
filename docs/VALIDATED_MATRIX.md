@@ -8,9 +8,10 @@ needs community reports**.
 **GuestOS release when this matrix was last updated:** see [VERSION](../VERSION)
 (matrix date below). Prefer current `main` / latest GHCR tag when testing.
 
-**Matrix date:** 2026-12-11 (current build: Win11 25H2 DHCP+AD, Server 2022
-workgroup, Ubuntu; see [Current build](#current-build-2026-12)). Rows not
-re-run since are from the 2026-08 rounds on GuestOS **2.7.1–2.8.2**.
+**Matrix date:** 2026-12-27 (current build: Win11 25H2 DHCP+AD, Server 2019
+Eval DHCP+AD, Server 2025 Standard DHCP+AD, Server 2022 workgroup, Ubuntu; see
+[Current build](#current-build-2026-12)). Rows not re-run since are from the
+2026-08 rounds on GuestOS **2.7.1–2.8.2**.
 
 ## What “lab OK” means
 
@@ -29,8 +30,9 @@ licensing advice, or production certification.
 
 | OS | Channel / edition (as seen by guest) | Tag used | DHCP | Static IP | AD join | Configure disks | Notes |
 |----|--------------------------------------|----------|------|-----------|---------|-----------------|-------|
-| Windows Server **2019** | **Standard Evaluation** (`ServerStandardEval`) | `windowsserver2019` | OK | OK | OK | OK | Eval path (no VL GVLK); DHCP+AD+disks reconfirmed 2.7.1; static `192.168.123.210` + AD+disks 2026-08-14 (`S19ST224349`) |
+| Windows Server **2019** | **Standard Evaluation** (`ServerStandardEval`) | `windowsserver2019` | OK | OK | OK | OK | Eval path (no VL GVLK); DHCP+AD+disks reconfirmed 2.7.1; static `192.168.123.210` + AD+disks 2026-08-14 (`S19ST224349`); DHCP+AD reconfirmed 2026-12-27 on the 2.12.0 code (`SMKW12271900`, VMID 115) |
 | Windows Server **2022** | **Standard** volume-license (`ServerStandard`) | `windowsserver2022` | OK | — | OK | OK | Auto GVLK for OOBE; reconfirmed 2.7.1 (DHCP+AD+disks) |
+| Windows Server **2025** | **Standard** volume-license (`ServerStandard`) | `windowsserver2025` | OK | — | OK | OK | DHCP+AD 2026-12-27 on the 2.12.0 code (`SMKW12271942`, template `108`); DHCP+AD+disks same day (`SMKW12272024`: C: OS, P: 8G pagefile, D: 20G, E: 10G); auto GVLK for OOBE |
 | Windows Server **2025** | **Datacenter Evaluation** | `windowsserver2025` | — | OK | — | — | Eval path; static IP smoke 2026-08 |
 | Windows **11** | Desktop / VDI template | `windows11` | OK | OK | OK | — | Disks N/A (Win11); DHCP+AD reconfirmed 2.7.1; static `192.168.123.211` + AD 2026-08-16 (`W11ST191727`, ODJ). **25H2** (`26200.8894`) DHCP+AD empty OU 2026-08-17 (`W25E190624`) and 2026-08-18 (`W25SJ193708`, `sccmjoin`) joined `CN=Computers` via downlevel (not a production path). Explicit Target OU `CN=Computers` 2026-08-18 (`W25CN201831`) **failed** NetJoin `0x2` / “is not an OU”. From 2.8.3 admit requires a real `OU=…`. |
 
@@ -42,17 +44,21 @@ Lab smoke helpers: `scripts/smoke/guestos_smoke.py` (one clone end to end, see
 
 Runs on 2026-12-09 to 2026-12-11 while building 2.8.8 to 2.8.10 (readiness
 probe, OOBE-aware `setup.ps1`, first-boot trigger, Store-app guard, in-guest
-QEMU agent restart). New lab network: VLAN 5, DC/DNS
-`192.168.124.191`, domain `lab.test`.
+QEMU agent restart), plus later 2.12.0 lab rounds. New lab network: VLAN 5,
+DC/DNS `192.168.124.191`, domain `lab.test`.
 
 | Template | Run | Result |
 |----------|-----|--------|
 | `121` Win11 **25H2** (build 26200), tag `windows11` | DHCP + AD via late `Add-Computer`, blank Target OU, Domain Admin join account, 2–6 cores / 4–8 GiB | OK, 11 of 13 runs (2 more on 2026-12-11 with the 2.8.10 UI: 16:35 and 17:31); the 2 failures (a verify failure while fixing the OOBE race, and the lost guest agent on VMID 136) led to fixes in 2.8.8 and 2.8.9. 12–18 min per clone; this template has a reboot pending in every clone (about 3 min of it). Summary `secure channel ok via \\WIN-OP4EHT86289.lab.test`. Store auto-update block and restore confirmed (VMID 135). |
+| `127` Win11, tag `windows11` | DHCP + AD, blank Target OU, Domain Admin, 4 cores / 8 GiB | OK 2026-12-27, VMID **115** `SMKW12270036`, 14:28, first `LAB\Administrator` sign-in stayed logged on (`LaunchUserOOBE=0`). |
+| `120` Server 2019 **Standard Evaluation**, tag `windowsserver2019` | DHCP + AD via late `Add-Computer`, blank Target OU, Domain Admin, 2 cores / 4 GiB | OK 2026-12-27, VMID **115** `SMKW12271900`, 10:04, DHCP `192.168.124.38`, `domain[lab.test]: joined (lab.test, add-computer, host DC reachable, ou=(empty), secure channel ok via \\WIN-OP4EHT86289.lab.test)`. Guest `17763.8146`. First `Add-Computer` attempt reported the domain unreachable; retry joined. `setup.done=ok-after-reboot`. Setup files came from the CD. |
+| `108` Server 2025 **Standard**, tag `windowsserver2025` | DHCP + AD via late `Add-Computer`, blank Target OU, Domain Admin, 4 cores / 8 GiB | OK 2026-12-27, VMID **115** `SMKW12271942`, 8:54, DHCP `192.168.124.39`, `domain[lab.test]: joined (lab.test, add-computer, host DC reachable, ou=(empty), secure channel ok via \\WIN-OP4EHT86289.lab.test)`. Guest `26100.32370`. Worker: `Using Server GVLK` for `ServerStandard`. `setup.done=ok-after-reboot`. Setup files came from the CD. First console sign-in reported fine by the operator. |
+| `108` Server 2025 **Standard**, tag `windowsserver2025` | DHCP + AD + disks (OS + 8G pagefile P: + 20G D: + 10G E:), 4 cores / 8 GiB | OK 2026-12-27, VMID **115** `SMKW12272024`, DHCP `192.168.124.40`, join + secure channel ok. Verify: `disks: os=C: 44G ok; pagefile=P: 7G in use; data=D: 19G ok; data=E: 9G ok`. `setup.log`: disks brought online, `P:\pagefile.sys 2048-8192`. `D:\$RECYCLE.BIN` and `E:\$RECYCLE.BIN` absent after setup. |
 | `130` Server 2022, tag `windowsserver2022` | Workgroup, DHCP, 2 cores / 4 GiB | OK, 7 runs (2 lab-side failures: a PVE permission error, a stale worker); 6:36 with the first-boot trigger change (was 7:45). |
 | `137` Ubuntu cloud image, tag `guestos-linux` | cloud-init, DHCP | OK, 6 runs, 1–3 min. |
 
-Not re-run on the current build: static IP, Configure disks, ODJ, bulk, Server
-2019 / 2025, a real `OU=…` with a least-privilege join account (open items in
+Not re-run on the current build: static IP, ODJ, bulk, Server 2025 Datacenter
+Eval, a real `OU=…` with a least-privilege join account (open items in
 [SMOKE_BACKLOG.md](SMOKE_BACKLOG.md)).
 
 ## Lab-validated Linux (maintainer)
@@ -75,7 +81,7 @@ coverage). **Please report** success or failure.
 | Server **2019** | Datacenter (VL or Eval) | Code (GVLK DC / Eval skip) | High |
 | Server **2022** | Datacenter (VL or Eval) | Code | High |
 | Server **2022** | Standard **Evaluation** | Code (Eval skip) | Medium |
-| Server **2025** | Standard / Datacenter **VL** | Code (tags + GVLK) | High — VL SKUs; AD + disks not smoked |
+| Server **2025** | Datacenter **VL** | Code (tags + GVLK) | High — Standard VL DHCP+AD smoked 2026-12-27; Datacenter VL and disks still open |
 | Server **2025** | Datacenter Eval + AD and/or disks | Partial lab (static only) | High — extend the Eval row |
 | Server **2016** | Standard / Datacenter (VL or Eval) | Code (GVLK 2016) | Medium |
 | Windows **11** | Other builds / editions than the lab template | Code (Win11 family) | Medium — note build |

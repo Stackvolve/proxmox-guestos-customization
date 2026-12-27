@@ -72,6 +72,76 @@ def test_set_lifecycle_ready_clears_failed_customization(monkeypatch):
     assert 'uuid:abc' in tags
 
 
+def test_get_vm_node_retries_connection_abort_then_finds_vm(monkeypatch):
+    calls = {'n': 0}
+
+    class _Resources:
+        def get(self, type='vm'):
+            calls['n'] += 1
+            if calls['n'] < 3:
+                raise ConnectionError(
+                    "('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"
+                )
+            return [{'vmid': 131, 'node': 'pve'}]
+
+    class _Cluster:
+        resources = _Resources()
+
+    class _Api:
+        cluster = _Cluster()
+
+    monkeypatch.setattr(pm, 'get_proxmox_api', lambda: _Api())
+    monkeypatch.setattr(pm.time, 'sleep', lambda _s: None)
+    assert pm._get_vm_node(131) == 'pve'
+    assert calls['n'] == 3
+
+
+def test_get_vm_node_raises_when_proxmox_stays_unreachable(monkeypatch):
+    class _Resources:
+        def get(self, type='vm'):
+            raise ConnectionError("('Connection aborted.', RemoteDisconnected('gone'))")
+
+    class _Cluster:
+        resources = _Resources()
+
+    class _Api:
+        cluster = _Cluster()
+
+    monkeypatch.setattr(pm, 'get_proxmox_api', lambda: _Api())
+    monkeypatch.setattr(pm.time, 'sleep', lambda _s: None)
+    try:
+        pm._get_vm_node(131)
+    except pm.ProxmoxUnavailableError as e:
+        assert 'VM 131' in str(e)
+    else:
+        raise AssertionError('expected ProxmoxUnavailableError')
+
+
+def test_get_vm_node_missing_vm_is_none(monkeypatch):
+    class _Resources:
+        def get(self, type='vm'):
+            return [{'vmid': 1, 'node': 'pve'}]
+
+    class _Cluster:
+        resources = _Resources()
+
+    class _Api:
+        cluster = _Cluster()
+
+    monkeypatch.setattr(pm, 'get_proxmox_api', lambda: _Api())
+    assert pm._get_vm_node(131) is None
+
+
+def test_set_lifecycle_tag_survives_connection_abort(monkeypatch):
+    monkeypatch.setattr(
+        pm, '_get_vm_node',
+        lambda _vmid: (_ for _ in ()).throw(pm.ProxmoxUnavailableError('Could not read VM 131')),
+    )
+    ok, msg = pm.set_lifecycle_tag(131, 'lifecycle-customizing')
+    assert ok is False
+    assert 'VM 131' in msg
+
+
 def test_is_windows_ostype():
     assert pm.is_windows_ostype('win11') is True
     assert pm.is_windows_ostype('WIN10') is True

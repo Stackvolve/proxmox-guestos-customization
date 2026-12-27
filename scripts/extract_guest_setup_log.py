@@ -21,6 +21,12 @@ import sqlite3
 import sys
 from pathlib import Path
 
+# The worker image starts this file as /app/scripts/..., so ``app`` is not on
+# sys.path unless the process cwd or PYTHONPATH already includes /app.
+for _root in (Path('/app'), Path(__file__).resolve().parent.parent):
+    if _root.is_dir() and str(_root) not in sys.path:
+        sys.path.insert(0, str(_root))
+
 SETUP_LOG = 'C:/ProgramData/GuestOS/setup.log'
 JOIN_DIAG = 'C:/ProgramData/GuestOS/join-diag.txt'
 NETSETUP = 'C:\\Windows\\Debug\\NetSetup.LOG'
