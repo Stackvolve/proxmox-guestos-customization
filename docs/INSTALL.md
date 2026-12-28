@@ -335,11 +335,11 @@ want, the same script can be fetched without a prior clone:
 curl -fsSL https://raw.githubusercontent.com/Stackvolve/proxmox-guestos-customization/<ref>/scripts/get-guestos.sh | bash -s -- --ref <ref>
 ```
 
-Replace `<ref>` with a release tag such as `v2.13.0-rc.1`. A 404 means
+Replace `<ref>` with a release tag such as `v2.13.0-rc.2`. A 404 means
 that ref does not contain the file yet. Until then, clone or copy the repo
 and run the local script.
 
-Useful flags: `--dir /opt/guestos`, `--ref v2.13.0-rc.1`, `--build` (local
+Useful flags: `--dir /opt/guestos`, `--ref v2.13.0-rc.2`, `--build` (local
 Dockerfile instead of GHCR), `--skip-pull`. Extra arguments after `--` go to
 `scripts/guestos_install.py`.
 
@@ -436,7 +436,7 @@ Compose **v2** required (see [Packages / tools](#packages--tools-guestos-host)).
 **Preferred — pull from GHCR** (image published on each `v*` release):
 
 ```bash
-export GUESTOS_VERSION=2.13.0-rc.1   # pin this candidate; stable remains 2.12.0 / :latest
+export GUESTOS_VERSION=2.13.0-rc.2   # pin this candidate; stable remains 2.12.0 / :latest
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 # Podman: podman compose -f docker-compose.yml -f docker-compose.ghcr.yml …

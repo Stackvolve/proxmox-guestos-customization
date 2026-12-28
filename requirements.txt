@@ -13,7 +13,7 @@ gunicorn==27.0.1
 ldap3==2.9.1
 pycdlib==1.23.0
 # AES-CBC + HMAC for optional encrypted setup CDs (WINDOWS_CD_ENCRYPT).
-cryptography==49.0.0
+cryptography==51.0.1
 # kombu 5.7 (Celery 5.7) imports packaging in its Redis transport but does not
 # declare it. Without this pin every start fails with GuestOS 500.
 packaging==26.4

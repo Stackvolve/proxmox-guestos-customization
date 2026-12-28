@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copy-paste bootstrap for GuestOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Stackvolve/proxmox-guestos-customization/v2.13.0-rc.1/scripts/get-guestos.sh | bash -s -- --ref v2.13.0-rc.1
+#   curl -fsSL https://raw.githubusercontent.com/Stackvolve/proxmox-guestos-customization/v2.13.0-rc.2/scripts/get-guestos.sh | bash -s -- --ref v2.13.0-rc.2
 #
 # Checks Docker or Podman + Compose v2, fetches the project, pulls images,
 # then starts the interactive CLI installer (scripts/guestos_install.py).
