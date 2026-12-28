@@ -142,8 +142,10 @@ def test_compose_file_args_ghcr():
 def test_start_compose_ghcr_pulls_then_up(monkeypatch):
     calls = []
 
-    def fake_run(args, cwd=None, check=False):
+    def fake_run(args, cwd=None, check=False, env=None):
         calls.append(list(args))
+        if env is not None:
+            calls.append(['GUESTOS_VERSION', env.get('GUESTOS_VERSION')])
         return subprocess.CompletedProcess(args, 0)
 
     monkeypatch.setattr(install, 'which_compose', lambda: ['docker', 'compose'])
@@ -151,7 +153,14 @@ def test_start_compose_ghcr_pulls_then_up(monkeypatch):
     install.start_compose(ghcr=True)
     assert calls[0][-1] == 'pull'
     assert any(str(part).endswith('docker-compose.ghcr.yml') for part in calls[0])
-    assert calls[1][-2:] == ['-d', '--no-build']
+    assert calls[1][0] == 'GUESTOS_VERSION'
+    assert calls[1][1]
+    assert calls[2][-2:] == ['-d', '--no-build']
+
+
+def test_image_version_ignores_stale_env_file(monkeypatch):
+    monkeypatch.delenv('GUESTOS_VERSION', raising=False)
+    assert install.image_version() == (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
 
 
 def test_bootstrap_help_and_syntax():

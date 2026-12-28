@@ -560,6 +560,24 @@ def verify_env(env: dict, *, live=True, app_url='', insecure=False) -> int:
     return 0
 
 
+def checkout_version() -> str:
+    path = repo_path('VERSION')
+    if path.is_file():
+        return path.read_text(encoding='utf-8').strip()
+    return ''
+
+
+def image_version() -> str:
+    """Image tag for GHCR pulls. A stale .env pin must not override the checkout."""
+    return (os.environ.get('GUESTOS_VERSION') or checkout_version() or 'latest').strip()
+
+
+def compose_env():
+    env = os.environ.copy()
+    env['GUESTOS_VERSION'] = image_version()
+    return env
+
+
 def compose_file_args(ghcr=False):
     if not ghcr:
         return []
@@ -574,8 +592,9 @@ def pull_compose(ghcr=True):
     if not cmd:
         raise InstallError('Docker Compose v2 or Podman Compose was not found')
     args = cmd + compose_file_args(ghcr) + ['pull']
-    say('INFO', 'Pulling Compose images: ' + ' '.join(args))
-    subprocess.run(args, cwd=REPO_ROOT, check=True)
+    version = image_version()
+    say('INFO', f'Pulling Compose images (GUESTOS_VERSION={version}): ' + ' '.join(args))
+    subprocess.run(args, cwd=REPO_ROOT, check=True, env=compose_env())
 
 
 def start_compose(build=False, ghcr=False):
@@ -583,6 +602,7 @@ def start_compose(build=False, ghcr=False):
     if not cmd:
         raise InstallError('Docker Compose v2 or Podman Compose was not found')
     files = compose_file_args(ghcr)
+    env = compose_env()
     if ghcr:
         pull_compose(ghcr=True)
         args = cmd + files + ['up', '-d', '--no-build']
@@ -591,7 +611,7 @@ def start_compose(build=False, ghcr=False):
         if build:
             args.append('--build')
     say('INFO', 'Starting Compose: ' + ' '.join(args))
-    subprocess.run(args, cwd=REPO_ROOT, check=True)
+    subprocess.run(args, cwd=REPO_ROOT, check=True, env=env)
 
 
 def maybe_lab_tls(host: str):
@@ -653,6 +673,9 @@ def main(argv=None) -> int:
             for item in problems:
                 say('FAIL', item)
             return 1
+        if args.ghcr:
+            public['GUESTOS_VERSION'] = image_version()
+            public['COMPOSE_FILE'] = 'docker-compose.yml:docker-compose.ghcr.yml'
         example_text = example.read_text(encoding='utf-8') if example.is_file() else ''
         write_env(env_path, render_env(example_text, public))
         say('OK', f'Wrote {env_path} (mode 600)')
