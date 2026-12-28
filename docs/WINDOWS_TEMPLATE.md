@@ -34,6 +34,12 @@ Standard** (VL), Server **2025 Datacenter Evaluation** (static IP only),
 9. **Do not** leave the golden image already generalized in a broken state.
    GuestOS runs `sysprep /generalize /oobe` on the **clone**, not on the template.
 10. **Convert to template** in Proxmox (right-click → Convert to template).
+11. *(Optional, `WINDOWS_CD_ENCRYPT`)* Install the CD watcher so a clone can
+    start the setup CD with no guest-agent command. On the golden image, as
+    Administrator, copy `app/templates/sysprep/GuestOS-CdWatch.ps1` and
+    `scripts/install_guestos_cd_watch.ps1` onto the VM and run the installer.
+    Templates without the watcher still work: GuestOS starts the CD script
+    through the agent, as today.
 
 ## Network readiness
 

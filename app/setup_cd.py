@@ -4,6 +4,8 @@ The guest agent only starts a script that is on the CD. The script copies the
 files, checks them and starts Sysprep on its own, so lost agent replies do no
 harm. The CD holds the Administrator password: it exists only while the build
 needs it, on a storage that only GuestOS should read (docs/INSTALL.md).
+With WINDOWS_CD_ENCRYPT the files on the CD are ciphertext and the one-time
+key sits in SMBIOS sku for those same minutes.
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ from app.proxmox import (
     ProxmoxUnavailableError,
     read_guest_file,
 )
+from app.setup_cd_crypto import encrypt, new_key, smbios1_with_sku, smbios1_without_sku
 
 TASK_NAME = 'GuestOS-SetupCD'
 SYSPREP_EXE = r'C:\Windows\System32\Sysprep\sysprep.exe'
@@ -39,6 +42,8 @@ _SEE_CD_SECONDS = 90
 _COPY_SECONDS = 300
 _ANSWER_SECONDS = 900
 _POLL_SECONDS = 5
+# How long to wait for a template watcher to start Sysprep before asking QGA.
+_WATCH_SECONDS = 120
 
 
 class SetupCdUnusable(Exception):
@@ -82,6 +87,12 @@ class SetupCd:
         self.base = rf'C:\Windows\Temp\GuestOS-SetupCD-{self.token}'
         self.vmid = self.node = self.slot = self.name = None
         self.added_drive = False
+        try:
+            self.encrypt = bool(current_app.config.get('WINDOWS_CD_ENCRYPT'))
+        except RuntimeError:
+            self.encrypt = False
+        self.key = new_key() if self.encrypt else None
+        self._sku_before = None
 
     def __enter__(self):
         return self
@@ -151,20 +162,55 @@ class SetupCd:
         except Exception as e:  # noqa: BLE001
             logging.warning('Old setup CDs on %s not removed: %s', self.storage, _reason(e))
 
+    def arm_key(self):
+        """Put the one-time key in SMBIOS sku. Call before the clone boots."""
+        if not self.encrypt or not self.vmid:
+            return
+        try:
+            config = self._vm().config.get() or {}
+            self._sku_before = config.get('smbios1') or ''
+            self._vm().config.set(smbios1=smbios1_with_sku(self._sku_before, self.key))
+        except ProxmoxUnavailableError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise SetupCdUnusable(_reason(e)) from e
+
+    def _clear_key(self):
+        if self._sku_before is None or not self.vmid:
+            return
+        try:
+            current = (self._vm().config.get() or {}).get('smbios1') or ''
+            restored = self._sku_before or smbios1_without_sku(current)
+            if restored:
+                self._vm().config.set(smbios1=restored)
+            elif current:
+                self._vm().config.set(delete='smbios1')
+        except Exception as e:  # noqa: BLE001
+            logging.warning('VM %s: setup CD key not cleared from SMBIOS: %s',
+                            self.vmid, _reason(e))
+        else:
+            self._sku_before = None
+
+    def _pack(self, raw):
+        return encrypt(self.key, raw) if self.encrypt else raw
+
     def insert(self, files, setup_ps1):
         """Create, upload and insert the CD. ``files`` is ``[(guest path, bytes)]``."""
         try:
-            on_cd = {f'FILE{i}.BIN': raw for i, (_path, raw) in enumerate(files, 1)}
+            packed = [(path, self._pack(raw)) for path, raw in files]
+            setup_on_cd = self._pack(setup_ps1)
+            on_cd = {f'FILE{i}.BIN': raw for i, (_path, raw) in enumerate(packed, 1)}
             listing = [
                 {'name': name, 'size': len(raw), 'path': path}
-                for (path, raw), name in zip(files, on_cd)
+                for (path, raw), name in zip(packed, on_cd)
             ]
-            on_cd['SETUP.BIN'] = setup_ps1
+            on_cd['SETUP.BIN'] = setup_on_cd
             on_cd['RUN.PS1'] = render_template(
                 'sysprep/GuestOS-RunFromCd.ps1',
                 base=self.base, task=TASK_NAME, files=listing,
-                setup={'name': 'SETUP.BIN', 'size': len(setup_ps1)},
+                setup={'name': 'SETUP.BIN', 'size': len(setup_on_cd)},
                 program=SYSPREP_EXE, arguments=SYSPREP_ARGS,
+                decrypt=self.encrypt,
             ).encode('utf-8-sig')
             image = build_iso(f'GUESTOS_{self.token}', on_cd)
             self._delete_leftovers()
@@ -200,15 +246,19 @@ class SetupCd:
                 if self.added_drive and self._vm().status.current.get().get('status') == 'stopped':
                     self._vm().config.set(delete=self.slot)
                     self.added_drive = False
+                self._clear_key()
                 return
             except Exception as e:  # noqa: BLE001
                 logging.warning('VM %s: setup CD not removed (attempt %s): %s',
                                 self.vmid, attempt, _reason(e))
                 if attempt < 3:
                     time.sleep(5)
+        self._clear_key()
         if self.name:
+            held = ('it holds encrypted setup files' if self.encrypt
+                    else 'it holds the Administrator password')
             self.log(f'The setup CD {self.volume} is still there. Delete it by hand: '
-                     'it holds the Administrator password.')
+                     f'{held}.')
 
     def _ask(self, script):
         """The guest's answer, or None when it gave none."""
@@ -279,6 +329,8 @@ class SetupCd:
         began = time.time()
         first_state = problem = None
         started = False
+        if self.encrypt and self._wait_for_watcher():
+            return
         while time.time() - began < _ANSWER_SECONDS:
             if self._stopped():
                 return
@@ -311,6 +363,24 @@ class SetupCd:
             'The guest agent did not say whether the setup CD started Sysprep, and the VM is still '
             f'running. Not started a second time. See {self.base}.log in the guest.'
         )
+
+    def _wait_for_watcher(self):
+        """True when a template watcher already started Sysprep.
+
+        Uses only Proxmox VM status and, when the agent answers, the state file.
+        A silent agent is not a failure: the VM shutting down is enough.
+        """
+        deadline = time.time() + _WATCH_SECONDS
+        while time.time() < deadline:
+            if self._stopped():
+                return True
+            state = self._read_state()
+            if state and state.startswith('sysprep'):
+                return True
+            if state and state.startswith('failed'):
+                raise SetupCdUnusable(state[len('failed'):].strip() or 'the script on the CD failed')
+            time.sleep(_POLL_SECONDS)
+        return False
 
     def _stopped(self):
         try:

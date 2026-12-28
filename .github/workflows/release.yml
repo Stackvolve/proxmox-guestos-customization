@@ -48,6 +48,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-rc') }}
           body: |
             ## Container image (GHCR)
 
@@ -117,17 +118,21 @@ jobs:
           OWNER_LC="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
           REPO_LC="$(echo '${{ github.event.repository.name }}' | tr '[:upper:]' '[:lower:]')"
           IMAGE="ghcr.io/${OWNER_LC}/${REPO_LC}"
+          TAGS="${IMAGE}:${VERSION_NOPREFIX}"$'\n'"${IMAGE}:${TAG_NAME}"
+          # Release candidates must not move :latest away from the current stable.
+          if [[ "${VERSION_NOPREFIX}" != *-* ]]; then
+            TAGS="${TAGS}"$'\n'"${IMAGE}:latest"
+          fi
           {
             echo "version=${VERSION_NOPREFIX}"
             echo "tag_name=${TAG_NAME}"
             echo "image=${IMAGE}"
             echo "tags<<EOF"
-            echo "${IMAGE}:${VERSION_NOPREFIX}"
-            echo "${IMAGE}:${TAG_NAME}"
-            echo "${IMAGE}:latest"
+            echo "${TAGS}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
-          echo "Publishing ${IMAGE} tags: ${VERSION_NOPREFIX}, ${TAG_NAME}, latest"
+          echo "Publishing ${IMAGE} tags:"
+          echo "${TAGS}"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4

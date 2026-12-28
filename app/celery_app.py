@@ -398,6 +398,7 @@ def sysprep_workflow_task(self, task_id, data):
                 if use_cd:
                     try:
                         setup_cd.prepare(new_vmid)
+                        setup_cd.arm_key()
                     except SetupCdUnusable as e:
                         use_cd = _give_up_setup_cd(task_id, 45, e)
                 set_lifecycle_tag(new_vmid, 'lifecycle-booting')

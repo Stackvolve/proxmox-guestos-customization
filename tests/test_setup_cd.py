@@ -180,9 +180,10 @@ def test_cd_holds_the_files_and_a_script_that_checks_them(app, pve, cd):
     assert label == f'GUESTOS_{cd.token}'
     assert files['FILE1.BIN'] == answer_file and files['SETUP.BIN'] == setup
     script = files['RUN.PS1'].decode('utf-8-sig')
-    assert (f"Write-Checked (Read-Checked 'FILE1.BIN' {len(answer_file)}) "
-            r"'C:\Windows\System32\Sysprep\unattended.xml'") in script
-    assert f"(Read-Checked 'SETUP.BIN' {len(setup)})" in script
+    assert f"$raw = Read-Checked 'FILE1.BIN' {len(answer_file)}" in script
+    assert r"Write-Checked $raw 'C:\Windows\System32\Sysprep\unattended.xml'" in script
+    assert f"$setupBytes = Read-Checked 'SETUP.BIN' {len(setup)}" in script
+    assert 'Unprotect-CdBytes' not in script
     assert PASSWORD not in script and '{{' not in script
     # A read-only file of the template must not stop the build.
     assert script.index("SetAttributes($path, 'Normal')") < script.index('WriteAllBytes($path')
@@ -385,3 +386,48 @@ def test_both_ways_deliver_the_same_files(app, pve, cd, monkeypatch):
     assert written.pop(r'C:\Windows\Temp\GuestOS-setup.staged.ps1') == b'setup'
     assert on_cd.pop('setup') == on_cd.pop(r'C:\GuestOS\setup.ps1') == b'setup'
     assert on_cd == written and len(on_cd) == 7
+
+
+def test_encrypted_cd_hides_the_password_and_arms_sku(app, pve, monkeypatch):
+    monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
+    answer_file = f'<xml>{PASSWORD}</xml>'.encode()
+    with app.app_context():
+        cd = SetupCd('guestos-cd', print)
+        cd.prepare(VMID)
+        cd.arm_key()
+        cd.insert([(r'C:\Windows\System32\Sysprep\unattended.xml', answer_file)], b'setup-secret')
+    assert 'sku=' in pve.config['smbios1']
+    volid = f'guestos-cd:iso/guestos-{VMID}-{cd.token}.iso'
+    _label, files = _read(pve.isos[volid]['raw'])
+    assert PASSWORD.encode() not in files['FILE1.BIN']
+    assert b'setup-secret' not in files['SETUP.BIN']
+    script = files['RUN.PS1'].decode('utf-8-sig')
+    assert 'SystemSKU' in script
+    assert 'Win32_ComputerSystemProduct' in script
+    assert 'Unprotect-CdBytes' in script
+    from app.setup_cd_crypto import decrypt
+    assert decrypt(cd.key, files['FILE1.BIN']) == answer_file
+    assert decrypt(cd.key, files['SETUP.BIN']) == b'setup-secret'
+    cd.remove()
+    assert 'sku=' not in (pve.config.get('smbios1') or '')
+
+
+def test_plaintext_cd_does_not_touch_smbios(app, pve, cd):
+    with app.app_context():
+        cd.arm_key()
+        cd.insert([(r'C:\Windows\System32\Sysprep\unattended.xml', b'<xml/>')], b'setup')
+    assert 'smbios1' not in pve.config
+    volid = f'guestos-cd:iso/guestos-{VMID}-{cd.token}.iso'
+    _label, files = _read(pve.isos[volid]['raw'])
+    assert files['FILE1.BIN'] == b'<xml/>'
+
+
+def test_encrypted_cd_accepts_a_watcher_shutdown(app, pve, monkeypatch):
+    monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
+    sent = _guest(monkeypatch, ['state starting'])
+    with app.app_context():
+        cd = SetupCd('guestos-cd', print)
+        cd.prepare(VMID)
+        pve.vm_status = 'stopped'
+        cd.run(lambda _msg: None)
+    assert sent == []
