@@ -183,6 +183,101 @@ def test_bootstrap_curl_pipe_does_not_die_on_dev_tty():
     assert 'GuestOS bootstrap' in proc.stdout
     assert '/dev/tty' not in proc.stderr
     assert 'safe.directory' in script
+    assert 'exec </dev/tty' not in script
+
+
+def test_bootstrap_curl_pipe_returns_when_terminal_exists(tmp_path):
+    """curl | bash must exit after the installer finishes, even with a TTY."""
+    import os
+    import pty
+    import select
+    import stat
+    import time
+
+    script = (ROOT / 'scripts' / 'get-guestos.sh').read_text(encoding='utf-8')
+    bindir = tmp_path / 'bin'
+    bindir.mkdir()
+    dest = tmp_path / 'guestos'
+    git = bindir / 'git'
+    git.write_text(
+        '#!/bin/bash\n'
+        'set -euo pipefail\n'
+        'dest=""\n'
+        'prev=""\n'
+        'for arg in "$@"; do\n'
+        '  if [[ "$prev" == "clone" ]]; then dest="$arg"; fi\n'
+        '  if [[ "$arg" != -* && "$prev" == "clone" ]]; then dest="$arg"; fi\n'
+        '  prev="$arg"\n'
+        'done\n'
+        'if [[ " $* " == *" clone "* ]]; then\n'
+        '  dest="${@: -1}"\n'
+        f'  mkdir -p "$dest/scripts"\n'
+        f'  cp "{ROOT / "docker-compose.yml"}" "$dest/docker-compose.yml"\n'
+        f'  cp "{ROOT / "scripts" / "guestos_install.py"}" "$dest/scripts/guestos_install.py"\n'
+        '  exit 0\n'
+        'fi\n'
+        'if [[ " $* " == *" --version "* || " $* " == *" version "* ]]; then\n'
+        '  echo "git version 2.43.0"\n'
+        'fi\n'
+        'exit 0\n',
+        encoding='utf-8',
+    )
+    git.chmod(git.stat().st_mode | stat.S_IEXEC)
+    docker = bindir / 'docker'
+    docker.write_text(
+        '#!/bin/bash\n'
+        'if [[ "$1" == "compose" ]]; then\n'
+        '  echo "Docker Compose version v2.29.0"\n'
+        '  exit 0\n'
+        'fi\n'
+        'exit 0\n',
+        encoding='utf-8',
+    )
+    docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
+
+    try:
+        pid, fd = pty.fork()
+    except OSError:
+        return
+    log = tmp_path / 'bootstrap.log'
+    if pid == 0:
+        env = os.environ.copy()
+        env['PATH'] = f'{bindir}:{env.get("PATH", "")}'
+        try:
+            proc = subprocess.run(
+                ['bash', '-s', '--', '--dir', str(dest), '--skip-pull', '--', '--help'],
+                input=script, capture_output=True, text=True, timeout=8, env=env,
+            )
+            log.write_text((proc.stdout or '') + (proc.stderr or ''), encoding='utf-8')
+            os._exit(proc.returncode)
+        except subprocess.TimeoutExpired as exc:
+            log.write_text(str(exc), encoding='utf-8')
+            os._exit(99)
+    deadline = time.time() + 10
+    status = None
+    while time.time() < deadline:
+        waited, status = os.waitpid(pid, os.WNOHANG)
+        if waited:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+        raise AssertionError('piped bootstrap stayed open while a terminal was attached')
+    try:
+        while True:
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if not ready:
+                break
+            if not os.read(fd, 1024):
+                break
+    except OSError:
+        pass
+    text = log.read_text(encoding='utf-8') if log.is_file() else ''
+    assert os.WIFEXITED(status), text
+    assert os.WEXITSTATUS(status) == 0, text
+    assert 'Starting the CLI installer' in text
+    assert 'Install and verify GuestOS configuration' in text
 
 
 def test_token_auth_does_not_require_password():

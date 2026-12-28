@@ -39,8 +39,9 @@ Options:
 Environment:
   GUESTOS_HOME, GUESTOS_REF, GUESTOS_REPO, GUESTOS_VERSION
 
-The bootstrap reconnects stdin to the terminal so a curl | bash one-liner
-can still ask questions. Docker or Podman must already be installed.
+A curl | bash one-liner keeps the script pipe on stdin. The interactive
+installer reads the terminal separately. Docker or Podman must already
+be installed.
 EOF
 }
 
@@ -150,17 +151,21 @@ check_prereqs() {
   return "$missing"
 }
 
-reconnect_tty() {
-  # curl | bash leaves stdin as the pipe. Reattach the terminal for prompts,
-  # but only after the whole script has been read (see main() at the bottom).
+have_tty() {
+  [[ -c /dev/tty ]] && (exec 3</dev/tty) 2>/dev/null
+}
+
+# curl | bash leaves the script on stdin. Never replace that pipe with
+# /dev/tty: after main() returns, bash would wait on the terminal for more
+# script and never give the shell back.
+keep_pipe_stdin() {
   if [[ -t 0 ]]; then
     return 0
   fi
-  if [[ -c /dev/tty ]] && (exec 3</dev/tty) 2>/dev/null; then
-    exec </dev/tty
-  else
-    info "No terminal available; interactive prompts need a TTY"
+  if have_tty; then
+    return 0
   fi
+  info "No terminal available; interactive prompts need a TTY"
 }
 
 choose_install_dir() {
@@ -217,7 +222,8 @@ git_in() {
   shift
   # Root updating a checkout owned by another user hits Git's dubious-ownership
   # check. Trust this one directory for the command; do not change global config.
-  git -c "safe.directory=$dest" -C "$dest" "$@"
+  # Keep Git off the curl pipe / terminal so it cannot swallow the script or hang.
+  git -c "safe.directory=$dest" -C "$dest" "$@" </dev/null
 }
 
 fetch_project() {
@@ -239,9 +245,9 @@ fetch_project() {
   fi
   if need_cmd git; then
     info "Cloning $REPO_URL ($ref) into $dest"
-    git clone --branch "$ref" --depth 1 "$REPO_URL" "$dest" 2>/dev/null \
+    git clone --branch "$ref" --depth 1 "$REPO_URL" "$dest" </dev/null 2>/dev/null \
       || {
-        git clone "$REPO_URL" "$dest"
+        git clone "$REPO_URL" "$dest" </dev/null
         git_in "$dest" checkout "$ref"
       }
     return 0
@@ -288,7 +294,7 @@ pull_images() {
   (
     cd "$dest"
     export GUESTOS_VERSION="$version"
-    "${COMPOSE[@]}" -f docker-compose.yml -f docker-compose.ghcr.yml pull
+    "${COMPOSE[@]}" -f docker-compose.yml -f docker-compose.ghcr.yml pull </dev/null
   )
 }
 
@@ -296,13 +302,20 @@ run_installer() {
   local dest="$1"
   shift
   local -a extra=("$@")
+  local -a installer=(python3 scripts/guestos_install.py)
+  if [[ "$BUILD_LOCAL" -eq 0 ]]; then
+    installer+=(--ghcr)
+  fi
+  installer+=("${extra[@]}")
   info "Starting the CLI installer in $dest"
   (
     cd "$dest"
-    if [[ "$BUILD_LOCAL" -eq 1 ]]; then
-      python3 scripts/guestos_install.py "${extra[@]}"
+    # Prompts need the terminal. Leave the bootstrap stdin on the curl pipe
+    # so bash can finish the script and return to the shell.
+    if [[ ! -t 0 ]] && have_tty; then
+      "${installer[@]}" </dev/tty
     else
-      python3 scripts/guestos_install.py --ghcr "${extra[@]}"
+      "${installer[@]}"
     fi
   )
 }
@@ -349,12 +362,12 @@ main() {
     esac
   done
 
+  keep_pipe_stdin
   if [[ "$CHECK_ONLY" -eq 1 ]]; then
     check_prereqs
     exit $?
   fi
 
-  reconnect_tty
   check_prereqs || fail "Install the missing tools, then run the bootstrap again."
 
   LOCAL_ROOT=""
@@ -383,6 +396,7 @@ main() {
   fi
 }
 
-# Keep this call last. curl | bash must finish reading the script before
-# main() reconnects stdin to the terminal.
+# Keep this call last. curl | bash must be able to read the rest of the
+# script from the pipe after main() returns.
 main "$@"
+exit $?
