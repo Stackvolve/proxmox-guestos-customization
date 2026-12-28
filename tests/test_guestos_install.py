@@ -162,3 +162,14 @@ def test_bootstrap_help_and_syntax():
     )
     assert 'Copy-paste bootstrap' in help_out.stdout or 'GuestOS bootstrap' in help_out.stdout
     assert '--check' in help_out.stdout
+
+
+def test_bootstrap_curl_pipe_does_not_die_on_dev_tty():
+    script = (ROOT / 'scripts' / 'get-guestos.sh').read_text(encoding='utf-8')
+    proc = subprocess.run(
+        ['bash', '-s', '--', '--help'],
+        input=script, capture_output=True, text=True,
+    )
+    assert proc.returncode == 0
+    assert 'GuestOS bootstrap' in proc.stdout
+    assert '/dev/tty' not in proc.stderr

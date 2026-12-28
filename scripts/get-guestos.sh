@@ -11,6 +11,10 @@ set -euo pipefail
 REPO_SLUG="${GUESTOS_REPO:-Stackvolve/proxmox-guestos-customization}"
 REPO_URL="${GUESTOS_REPO_URL:-https://github.com/${REPO_SLUG}.git}"
 INSTALL_DIR="${GUESTOS_HOME:-$HOME/guestos}"
+DIR_EXPLICIT=0
+if [[ -n "${GUESTOS_HOME:-}" ]]; then
+  DIR_EXPLICIT=1
+fi
 REF="${GUESTOS_REF:-}"
 CHECK_ONLY=0
 SKIP_PULL=0
@@ -147,9 +151,34 @@ check_prereqs() {
 }
 
 reconnect_tty() {
-  if [[ ! -t 0 && -e /dev/tty ]]; then
-    exec </dev/tty
+  # curl | bash leaves stdin as the pipe. Reattach the terminal for prompts,
+  # but only after the whole script has been read (see main() at the bottom).
+  if [[ -t 0 ]]; then
+    return 0
   fi
+  if [[ -c /dev/tty ]] && (exec 3</dev/tty) 2>/dev/null; then
+    exec </dev/tty
+  else
+    info "No terminal available; interactive prompts need a TTY"
+  fi
+}
+
+choose_install_dir() {
+  local candidate
+  if [[ "$DIR_EXPLICIT" -eq 1 ]]; then
+    return 0
+  fi
+  for candidate in \
+    /opt/proxmox-guestos-customization \
+    /opt/guestos \
+    "$HOME/guestos"
+  do
+    if [[ -f "$candidate/docker-compose.yml" ]]; then
+      INSTALL_DIR="$candidate"
+      info "Found existing GuestOS install at $INSTALL_DIR"
+      return 0
+    fi
+  done
 }
 
 script_repo_root() {
@@ -267,74 +296,82 @@ run_installer() {
   )
 }
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --help|-h)
-      usage
-      exit 0
-      ;;
-    --dir)
-      INSTALL_DIR="${2:-}"
-      [[ -n "$INSTALL_DIR" ]] || fail "--dir needs a path"
-      shift 2
-      ;;
-    --ref)
-      REF="${2:-}"
-      [[ -n "$REF" ]] || fail "--ref needs a branch, tag, or commit"
-      shift 2
-      ;;
-    --check)
-      CHECK_ONLY=1
-      shift
-      ;;
-    --skip-pull)
-      SKIP_PULL=1
-      shift
-      ;;
-    --build)
-      BUILD_LOCAL=1
-      shift
-      ;;
-    --)
-      shift
-      INSTALL_ARGS+=("$@")
-      break
-      ;;
-    *)
-      INSTALL_ARGS+=("$1")
-      shift
-      ;;
-  esac
-done
+main() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --help|-h)
+        usage
+        exit 0
+        ;;
+      --dir)
+        INSTALL_DIR="${2:-}"
+        [[ -n "$INSTALL_DIR" ]] || fail "--dir needs a path"
+        DIR_EXPLICIT=1
+        shift 2
+        ;;
+      --ref)
+        REF="${2:-}"
+        [[ -n "$REF" ]] || fail "--ref needs a branch, tag, or commit"
+        shift 2
+        ;;
+      --check)
+        CHECK_ONLY=1
+        shift
+        ;;
+      --skip-pull)
+        SKIP_PULL=1
+        shift
+        ;;
+      --build)
+        BUILD_LOCAL=1
+        shift
+        ;;
+      --)
+        shift
+        INSTALL_ARGS+=("$@")
+        break
+        ;;
+      *)
+        INSTALL_ARGS+=("$1")
+        shift
+        ;;
+    esac
+  done
 
-if [[ "$CHECK_ONLY" -eq 1 ]]; then
-  check_prereqs
-  exit $?
-fi
-
-reconnect_tty
-check_prereqs || fail "Install the missing tools, then run the bootstrap again."
-
-LOCAL_ROOT=""
-if LOCAL_ROOT="$(script_repo_root)"; then
-  INSTALL_DIR="$LOCAL_ROOT"
-  info "Using this checkout: $INSTALL_DIR"
-else
-  if [[ -z "$REF" ]]; then
-    REF="$(latest_release_ref)"
-    info "Using release $REF"
+  if [[ "$CHECK_ONLY" -eq 1 ]]; then
+    check_prereqs
+    exit $?
   fi
-  fetch_project "$INSTALL_DIR" "$REF"
-fi
 
-if [[ "$BUILD_LOCAL" -eq 0 && "$SKIP_PULL" -eq 0 ]]; then
-  pull_images "$INSTALL_DIR"
-elif [[ "$BUILD_LOCAL" -eq 1 ]]; then
-  info "Skipping GHCR pull; Compose will build from the local Dockerfile"
-fi
+  reconnect_tty
+  check_prereqs || fail "Install the missing tools, then run the bootstrap again."
 
-if [[ ${#INSTALL_ARGS[@]} -gt 0 ]]; then
-  run_installer "$INSTALL_DIR" "${INSTALL_ARGS[@]}"
-else
-  run_installer "$INSTALL_DIR"
-fi
+  LOCAL_ROOT=""
+  if LOCAL_ROOT="$(script_repo_root)"; then
+    INSTALL_DIR="$LOCAL_ROOT"
+    info "Using this checkout: $INSTALL_DIR"
+  else
+    choose_install_dir
+    if [[ -z "$REF" ]]; then
+      REF="$(latest_release_ref)"
+      info "Using release $REF"
+    fi
+    fetch_project "$INSTALL_DIR" "$REF"
+  fi
+
+  if [[ "$BUILD_LOCAL" -eq 0 && "$SKIP_PULL" -eq 0 ]]; then
+    pull_images "$INSTALL_DIR"
+  elif [[ "$BUILD_LOCAL" -eq 1 ]]; then
+    info "Skipping GHCR pull; Compose will build from the local Dockerfile"
+  fi
+
+  if [[ ${#INSTALL_ARGS[@]} -gt 0 ]]; then
+    run_installer "$INSTALL_DIR" "${INSTALL_ARGS[@]}"
+  else
+    run_installer "$INSTALL_DIR"
+  fi
+}
+
+# Keep this call last. curl | bash must finish reading the script before
+# main() reconnects stdin to the terminal.
+main "$@"
