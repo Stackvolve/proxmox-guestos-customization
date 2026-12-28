@@ -275,7 +275,9 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `SECRET_KEY` | **Hard required** — app refuses to start without it (sessions + CSRF). Generate: `python -c 'import secrets; print(secrets.token_hex())'` |
 | `PROXMOX_HOST` | PVE API hostname or IP (no default) |
 | `PROXMOX_USER` | PVE API user, e.g. `guestos@pve` (dedicated least-privilege user preferred) |
-| `PROXMOX_PASSWORD` | Password for that user (GuestOS uses user+password, not PVE API tokens) |
+| `PROXMOX_PASSWORD` | Password for that user. Leave unset when using an API token |
+| `PROXMOX_AUTH` | `password` (default) or `token` |
+| `PROXMOX_TOKEN_ID` / `PROXMOX_TOKEN_SECRET` | API token name and secret when `PROXMOX_AUTH=token` |
 
 ### Strongly recommended for real clones
 

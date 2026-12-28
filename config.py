@@ -65,6 +65,9 @@ def _env_bool(name, default=False):
 PROXMOX_HOST = os.environ.get('PROXMOX_HOST')
 PROXMOX_USER = os.environ.get('PROXMOX_USER')
 PROXMOX_PASSWORD = os.environ.get('PROXMOX_PASSWORD')
+PROXMOX_AUTH = (os.environ.get('PROXMOX_AUTH') or '').strip().lower()
+PROXMOX_TOKEN_ID = (os.environ.get('PROXMOX_TOKEN_ID') or '').strip()
+PROXMOX_TOKEN_SECRET = os.environ.get('PROXMOX_TOKEN_SECRET') or ''
 
 # Whether to verify the Proxmox API TLS certificate. Defaults to False to
 # preserve the common homelab setup (self-signed PVE certs), but should be set

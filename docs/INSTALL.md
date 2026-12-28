@@ -142,8 +142,9 @@ python3 -c 'import secrets; print(secrets.token_hex(32))'  # GUESTOS_LAUNCH_SECR
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))'  # GUESTOS_API_TOKEN
 ```
 
-GuestOS authenticates to PVE with `PROXMOX_USER` + `PROXMOX_PASSWORD` (see
-`.env.example`). Prefer a dedicated least-privilege user over `root@pam`.
+GuestOS authenticates to PVE with `PROXMOX_USER` + `PROXMOX_PASSWORD`, or with
+an API token (`PROXMOX_AUTH=token`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`).
+Prefer a dedicated least-privilege user over `root@pam`.
 See **Proxmox privileges** below.
 
 ### Proxmox privileges
@@ -343,8 +344,11 @@ From the repo root, after the host packages in §1:
 python3 scripts/guestos_install.py
 ```
 
-The installer asks for the Proxmox host, API user and password, bridge, optional
-pool and Windows ISO storage, TLS hostname, and an optional domain-join profile.
+The installer first asks whether Proxmox auth is username/password or an API
+token. It then asks for the host and credentials, verifies them immediately,
+and keeps the current password or token secret when you press Enter. After that
+it asks for the bridge, optional pool and Windows ISO storage, TLS hostname,
+and an optional domain-join profile.
 It generates `SECRET_KEY` and `GUESTOS_API_TOKEN`, writes `.env` with mode
 `600`, can create a lab self-signed certificate, and can start Compose.
 

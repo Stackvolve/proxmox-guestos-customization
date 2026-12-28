@@ -183,3 +183,37 @@ def test_bootstrap_curl_pipe_does_not_die_on_dev_tty():
     assert 'GuestOS bootstrap' in proc.stdout
     assert '/dev/tty' not in proc.stderr
     assert 'safe.directory' in script
+
+
+def test_token_auth_does_not_require_password():
+    env = {
+        'SECRET_KEY': 'a' * 32,
+        'PROXMOX_HOST': 'pve.lab',
+        'PROXMOX_USER': 'guestos@pve',
+        'PROXMOX_AUTH': 'token',
+        'PROXMOX_TOKEN_ID': 'guestos',
+        'PROXMOX_TOKEN_SECRET': 'token-secret',
+    }
+    assert install.config_problems(env) == []
+    env['PROXMOX_TOKEN_SECRET'] = ''
+    assert any('PROXMOX_TOKEN_SECRET' in item for item in install.config_problems(env))
+
+
+def test_prompt_secret_keeps_existing(monkeypatch):
+    monkeypatch.setattr(install.getpass, 'getpass', lambda _label: '')
+    assert install.prompt_secret('Proxmox API password', 'kept-secret') == 'kept-secret'
+
+
+def test_prompt_secret_requires_value_when_empty(monkeypatch):
+    monkeypatch.setattr(install.getpass, 'getpass', lambda _label: '')
+    try:
+        install.prompt_secret('Proxmox API password', '')
+    except install.InstallError as exc:
+        assert 'required' in str(exc)
+    else:
+        raise AssertionError('expected InstallError')
+
+
+def test_split_token_id_accepts_full_or_short():
+    assert install.split_token_id('guestos@pve', 'api') == ('guestos@pve', 'api')
+    assert install.split_token_id('guestos@pve', 'guestos@pve!api') == ('guestos@pve', 'api')

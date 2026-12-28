@@ -39,8 +39,9 @@ PLACEHOLDERS = {
     'your_domain_join_password',
     'your_lab_password',
     'your_local_admin_password',
+    'your_proxmox_token_secret',
 }
-REQUIRED = ('SECRET_KEY', 'PROXMOX_HOST', 'PROXMOX_USER', 'PROXMOX_PASSWORD')
+REQUIRED = ('SECRET_KEY', 'PROXMOX_HOST', 'PROXMOX_USER')
 CORE_PRIVS = (
     'VM.Audit',
     'VM.Clone',
@@ -151,7 +152,12 @@ def profile_problems(profiles: dict) -> list:
 
 def config_problems(env: dict) -> list:
     problems = []
-    for key in REQUIRED:
+    required = list(REQUIRED)
+    if auth_mode(env) == 'token':
+        required.extend(('PROXMOX_TOKEN_ID', 'PROXMOX_TOKEN_SECRET'))
+    else:
+        required.append('PROXMOX_PASSWORD')
+    for key in required:
         if is_placeholder(env.get(key)):
             problems.append(f'{key} is missing or still a placeholder')
     host = normalize_host(env.get('PROXMOX_HOST') or '')
@@ -256,15 +262,41 @@ def http_json(method, url, *, form=None, headers=None, ctx=None, timeout=20):
     return body
 
 
+def auth_mode(env: dict) -> str:
+    mode = (env.get('PROXMOX_AUTH') or '').strip().lower()
+    if mode in ('token', 'password'):
+        return mode
+    if (env.get('PROXMOX_TOKEN_SECRET') or '').strip() and not is_placeholder(env.get('PROXMOX_TOKEN_SECRET')):
+        return 'token'
+    return 'password'
+
+
+def split_token_id(user: str, token_id: str) -> tuple[str, str]:
+    raw = (token_id or '').strip()
+    if '!' in raw:
+        token_user, token_name = raw.split('!', 1)
+        return token_user.strip() or user, token_name.strip()
+    return user, raw
+
+
 class Pve:
-    def __init__(self, host, user, password, verify):
+    def __init__(self, host, user, password='', verify=False, token_id='', token_secret=''):
         self.base = f'https://{normalize_host(host)}:8006/api2/json'
         self.ctx = ssl.create_default_context() if verify else ssl._create_unverified_context()
         self.user = user
         self.password = password
-        self.cookie = None
+        self.token_id = token_id
+        self.token_secret = token_secret
+        self.headers = {}
 
     def login(self):
+        if self.token_id and self.token_secret:
+            user, token_name = split_token_id(self.user, self.token_id)
+            if not user or not token_name:
+                raise InstallError('API token ID must look like guestos@pve!guestos or guestos')
+            self.headers = {'Authorization': f'PVEAPIToken={user}!{token_name}={self.token_secret}'}
+            http_json('GET', self.base + '/version', headers=self.headers, ctx=self.ctx)
+            return
         data = http_json(
             'POST', self.base + '/access/ticket',
             form={'username': self.user, 'password': self.password},
@@ -273,12 +305,22 @@ class Pve:
         ticket = data.get('ticket')
         if not ticket:
             raise InstallError('Proxmox login did not return a ticket')
-        self.cookie = ticket
+        self.headers = {'Cookie': f'PVEAuthCookie={ticket}'}
 
     def get(self, path, **params):
         query = ('?' + urllib.parse.urlencode(params)) if params else ''
-        headers = {'Cookie': f'PVEAuthCookie={self.cookie}'}
-        return http_json('GET', self.base + path + query, headers=headers, ctx=self.ctx).get('data')
+        return http_json('GET', self.base + path + query, headers=self.headers, ctx=self.ctx).get('data')
+
+
+def pve_from_env(env: dict) -> Pve:
+    return Pve(
+        env['PROXMOX_HOST'],
+        env['PROXMOX_USER'],
+        env.get('PROXMOX_PASSWORD') or '',
+        as_bool(env.get('PROXMOX_VERIFY_SSL')),
+        token_id=env.get('PROXMOX_TOKEN_ID') or '',
+        token_secret=env.get('PROXMOX_TOKEN_SECRET') or '',
+    )
 
 
 def pve_inventory(pve: Pve) -> dict:
@@ -365,6 +407,33 @@ def prompt(label, default='', secret=False):
     return value or default
 
 
+def prompt_secret(label, existing=''):
+    keep = existing if existing and not is_placeholder(existing) else ''
+    suffix = ' [Enter keeps current]' if keep else ''
+    typed = getpass.getpass(f'{label}{suffix}: ').strip()
+    if typed:
+        return typed
+    if keep:
+        return keep
+    raise InstallError(f'{label} is required')
+
+
+def prompt_choice(label, choices, default):
+    say('INFO', label)
+    for index, (_key, text) in enumerate(choices, 1):
+        print(f'  {index}) {text}')
+    default_index = next(i for i, (key, _text) in enumerate(choices, 1) if key == default)
+    raw = input(f'Choice [{default_index}]: ').strip().lower()
+    if not raw:
+        return default
+    keys = [key for key, _text in choices]
+    if raw in keys:
+        return raw
+    if raw.isdigit() and 1 <= int(raw) <= len(choices):
+        return choices[int(raw) - 1][0]
+    raise InstallError('Choose 1 for username/password or 2 for API token')
+
+
 def prompt_bool(label, default=False):
     hint = 'Y/n' if default else 'y/N'
     value = input(f'{label} [{hint}]: ').strip().lower()
@@ -377,49 +446,74 @@ def say(kind, message):
     print(f'{kind:<5} {message}')
 
 
+def collect_pve_credentials(existing: dict) -> tuple[dict, dict]:
+    values = {}
+    mode_default = auth_mode(existing)
+    while True:
+        values['PROXMOX_AUTH'] = prompt_choice(
+            'How should GuestOS authenticate to Proxmox?',
+            (('password', 'Username and password'), ('token', 'API token')),
+            mode_default,
+        )
+        values['PROXMOX_HOST'] = normalize_host(prompt(
+            'Proxmox host (name or IP, no https://)',
+            existing.get('PROXMOX_HOST') if not is_placeholder(existing.get('PROXMOX_HOST')) else '',
+        ))
+        values['PROXMOX_USER'] = prompt(
+            'Proxmox API user',
+            existing.get('PROXMOX_USER') if not is_placeholder(existing.get('PROXMOX_USER')) else 'guestos@pve',
+        )
+        if values['PROXMOX_AUTH'] == 'token':
+            values['PROXMOX_TOKEN_ID'] = prompt(
+                'API token ID (guestos or guestos@pve!guestos)',
+                existing.get('PROXMOX_TOKEN_ID') or 'guestos',
+            )
+            values['PROXMOX_TOKEN_SECRET'] = prompt_secret(
+                'API token secret',
+                existing.get('PROXMOX_TOKEN_SECRET') or '',
+            )
+            values['PROXMOX_PASSWORD'] = existing.get('PROXMOX_PASSWORD') or ''
+        else:
+            values['PROXMOX_PASSWORD'] = prompt_secret(
+                'Proxmox API password',
+                existing.get('PROXMOX_PASSWORD') or '',
+            )
+            values['PROXMOX_TOKEN_ID'] = existing.get('PROXMOX_TOKEN_ID') or ''
+            values['PROXMOX_TOKEN_SECRET'] = existing.get('PROXMOX_TOKEN_SECRET') or ''
+        values['PROXMOX_VERIFY_SSL'] = 'True' if prompt_bool(
+            'Verify the Proxmox TLS certificate',
+            as_bool(existing.get('PROXMOX_VERIFY_SSL'), False),
+        ) else 'False'
+        try:
+            pve = pve_from_env(values)
+            pve.login()
+            inventory = pve_inventory(pve)
+            say('OK', f"Proxmox credentials verified, version {inventory['version'].get('version', '?')}")
+            bridges = sorted({iface for items in inventory['bridges'].values() for iface in items})
+            if bridges:
+                say('INFO', 'Bridges: ' + ', '.join(bridges))
+            if inventory['pools']:
+                say('INFO', 'Pools: ' + ', '.join(inventory['pools']))
+            iso = sorted({
+                item.get('storage')
+                for items in inventory['storages'].values()
+                for item in items
+                if 'iso' in str(item.get('content') or '').split(',')
+            })
+            if iso:
+                say('INFO', 'ISO storages: ' + ', '.join(iso))
+            return values, inventory
+        except InstallError as exc:
+            say('FAIL', f'Proxmox rejected those credentials: {exc}')
+            if not prompt_bool('Try Proxmox credentials again', True):
+                raise
+
+
 def collect_interactive(existing: dict) -> dict:
     say('INFO', 'GuestOS installer. Press Enter to keep a default.')
     values = dict(existing)
-    values['PROXMOX_HOST'] = normalize_host(prompt(
-        'Proxmox host (name or IP, no https://)',
-        existing.get('PROXMOX_HOST') if not is_placeholder(existing.get('PROXMOX_HOST')) else '',
-    ))
-    values['PROXMOX_USER'] = prompt(
-        'Proxmox API user',
-        existing.get('PROXMOX_USER') if not is_placeholder(existing.get('PROXMOX_USER')) else 'guestos@pve',
-    )
-    current_pw = existing.get('PROXMOX_PASSWORD') or ''
-    typed = prompt('Proxmox API password', secret=True)
-    values['PROXMOX_PASSWORD'] = typed or current_pw
-    values['PROXMOX_VERIFY_SSL'] = 'True' if prompt_bool(
-        'Verify the Proxmox TLS certificate',
-        as_bool(existing.get('PROXMOX_VERIFY_SSL'), False),
-    ) else 'False'
-
-    inventory = None
-    try:
-        pve = Pve(
-            values['PROXMOX_HOST'], values['PROXMOX_USER'], values['PROXMOX_PASSWORD'],
-            as_bool(values['PROXMOX_VERIFY_SSL']),
-        )
-        pve.login()
-        inventory = pve_inventory(pve)
-        say('OK', f"Logged in to Proxmox {inventory['version'].get('version', '?')}")
-        bridges = sorted({iface for items in inventory['bridges'].values() for iface in items})
-        if bridges:
-            say('INFO', 'Bridges: ' + ', '.join(bridges))
-        if inventory['pools']:
-            say('INFO', 'Pools: ' + ', '.join(inventory['pools']))
-        iso = sorted({
-            item.get('storage')
-            for items in inventory['storages'].values()
-            for item in items
-            if 'iso' in str(item.get('content') or '').split(',')
-        })
-        if iso:
-            say('INFO', 'ISO storages: ' + ', '.join(iso))
-    except InstallError as exc:
-        say('WARN', f'Could not log in yet: {exc}')
+    creds, inventory = collect_pve_credentials(existing)
+    values.update(creds)
 
     default_bridge = existing.get('PRIMARY_BRIDGE') or 'vmbr0'
     values['PRIMARY_BRIDGE'] = prompt('Primary bridge or SDN VNet', default_bridge)
@@ -490,6 +584,9 @@ def collect_noninteractive(args, existing: dict) -> dict:
         'PROXMOX_HOST': args.proxmox_host,
         'PROXMOX_USER': args.proxmox_user,
         'PROXMOX_PASSWORD': args.proxmox_password or os.environ.get('GUESTOS_INSTALL_PROXMOX_PASSWORD'),
+        'PROXMOX_AUTH': args.proxmox_auth,
+        'PROXMOX_TOKEN_ID': args.proxmox_token_id,
+        'PROXMOX_TOKEN_SECRET': args.proxmox_token_secret or os.environ.get('GUESTOS_INSTALL_PROXMOX_TOKEN_SECRET'),
         'PRIMARY_BRIDGE': args.bridge,
         'PROXMOX_POOL': args.pool,
         'WINDOWS_FILES_STORAGE': args.windows_storage,
@@ -501,6 +598,8 @@ def collect_noninteractive(args, existing: dict) -> dict:
             values[key] = value
     if args.verify_ssl is not None:
         values['PROXMOX_VERIFY_SSL'] = 'True' if args.verify_ssl else 'False'
+    if not values.get('PROXMOX_AUTH'):
+        values['PROXMOX_AUTH'] = auth_mode(values)
     if values.get('WINDOWS_FILES_STORAGE'):
         values['WINDOWS_FILE_DELIVERY'] = 'cd'
     if args.cd_encrypt:
@@ -531,10 +630,7 @@ def verify_env(env: dict, *, live=True, app_url='', insecure=False) -> int:
     if not live:
         return 0
     try:
-        pve = Pve(
-            env['PROXMOX_HOST'], env['PROXMOX_USER'], env['PROXMOX_PASSWORD'],
-            as_bool(env.get('PROXMOX_VERIFY_SSL')),
-        )
+        pve = pve_from_env(env)
         pve.login()
         inventory = pve_inventory(pve)
         say('OK', f"Proxmox login ok, version {inventory['version'].get('version', '?')}")
@@ -631,6 +727,9 @@ def build_parser():
     parser.add_argument('--proxmox-host')
     parser.add_argument('--proxmox-user')
     parser.add_argument('--proxmox-password', help='Prefer GUESTOS_INSTALL_PROXMOX_PASSWORD')
+    parser.add_argument('--proxmox-auth', choices=('password', 'token'))
+    parser.add_argument('--proxmox-token-id')
+    parser.add_argument('--proxmox-token-secret', help='Prefer GUESTOS_INSTALL_PROXMOX_TOKEN_SECRET')
     parser.add_argument('--verify-ssl', dest='verify_ssl', action='store_true', default=None)
     parser.add_argument('--no-verify-ssl', dest='verify_ssl', action='store_false')
     parser.add_argument('--bridge')
@@ -686,7 +785,10 @@ def main(argv=None) -> int:
         if rc:
             return rc
         if values.get('_START'):
-            start_compose(build=args.build, ghcr=args.ghcr)
+            use_token = auth_mode(public) == 'token'
+            if use_token and args.ghcr:
+                say('INFO', 'Published images still use password auth; building locally for API token support')
+            start_compose(build=args.build or use_token, ghcr=args.ghcr and not use_token)
             app_url = args.app_url or (
                 'https://' + public['GUESTOS_TLS_HOST'] if public.get('GUESTOS_TLS_HOST') else 'http://127.0.0.1:5001'
             )

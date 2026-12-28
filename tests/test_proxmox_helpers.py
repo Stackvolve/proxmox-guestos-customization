@@ -1,6 +1,27 @@
 import app.proxmox as pm
 
 
+def test_get_proxmox_api_uses_token_when_configured(app, monkeypatch):
+    seen = {}
+
+    def fake(host, **kwargs):
+        seen['host'] = host
+        seen.update(kwargs)
+        return object()
+
+    monkeypatch.setitem(app.config, 'PROXMOX_HOST', 'pve.lab')
+    monkeypatch.setitem(app.config, 'PROXMOX_USER', 'guestos@pve')
+    monkeypatch.setitem(app.config, 'PROXMOX_PASSWORD', 'unused')
+    monkeypatch.setitem(app.config, 'PROXMOX_TOKEN_ID', 'guestos@pve!api')
+    monkeypatch.setitem(app.config, 'PROXMOX_TOKEN_SECRET', 'token-secret')
+    monkeypatch.setattr(pm, 'ProxmoxAPI', fake)
+    assert pm.get_proxmox_api() is not None
+    assert seen['user'] == 'guestos@pve'
+    assert seen['token_name'] == 'api'
+    assert seen['token_value'] == 'token-secret'
+    assert 'password' not in seen
+
+
 # --- _update_vm_tags ---
 
 class _FakeConfigEndpoint:
