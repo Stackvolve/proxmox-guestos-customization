@@ -212,15 +212,26 @@ print(data.get("tag_name") or "")
   printf '%s\n' "main"
 }
 
+git_in() {
+  local dest="$1"
+  shift
+  # Root updating a checkout owned by another user hits Git's dubious-ownership
+  # check. Trust this one directory for the command; do not change global config.
+  git -c "safe.directory=$dest" -C "$dest" "$@"
+}
+
 fetch_project() {
   local dest="$1"
   local ref="$2"
   mkdir -p "$(dirname "$dest")"
   if [[ -d "$dest/.git" ]]; then
+    dest="$(cd "$dest" && pwd)"
     info "Updating existing checkout in $dest"
-    git -C "$dest" fetch --tags --force origin
-    git -C "$dest" checkout --force "$ref"
-    git -C "$dest" pull --ff-only origin "$ref" 2>/dev/null || true
+    git_in "$dest" fetch --tags --force origin
+    if ! git_in "$dest" checkout --force "$ref"; then
+      git_in "$dest" checkout --force -B "$ref" "origin/$ref"
+    fi
+    git_in "$dest" pull --ff-only origin "$ref" 2>/dev/null || true
     return 0
   fi
   if [[ -e "$dest" && ! -d "$dest/.git" ]]; then
@@ -231,7 +242,7 @@ fetch_project() {
     git clone --branch "$ref" --depth 1 "$REPO_URL" "$dest" 2>/dev/null \
       || {
         git clone "$REPO_URL" "$dest"
-        git -C "$dest" checkout "$ref"
+        git_in "$dest" checkout "$ref"
       }
     return 0
   fi

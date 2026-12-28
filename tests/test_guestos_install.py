@@ -173,3 +173,4 @@ def test_bootstrap_curl_pipe_does_not_die_on_dev_tty():
     assert proc.returncode == 0
     assert 'GuestOS bootstrap' in proc.stdout
     assert '/dev/tty' not in proc.stderr
+    assert 'safe.directory' in script
