@@ -70,7 +70,7 @@ Windows path is **Sysprep-only** (template → clone → guest agent). In-place 
 
 ## Start here
 
-1. **Deploy GuestOS alone** (recommended first step): Docker Compose + TLS — follow [docs/INSTALL.md](docs/INSTALL.md) §1–2.
+1. **Deploy GuestOS alone** (recommended first step): copy-paste bootstrap, then Docker Compose + TLS — follow [docs/INSTALL.md](docs/INSTALL.md) §1–2.
 2. Prepare a **Windows** and/or **Linux** golden image template — [docs/WINDOWS_TEMPLATE.md](docs/WINDOWS_TEMPLATE.md), [docs/LINUX_TEMPLATE.md](docs/LINUX_TEMPLATE.md). Tag Windows templates (`windows11` / `windowsserver2019` / `windowsserver2022` / `windowsserver2025`) so caps and UI modes classify correctly.
 3. Open the UI, change the default password, run one **Clone + Sysprep** or **Linux cloud-init** smoke.
 4. *(Optional)* For VDI fleets, use **Bulk desktops** on a Win11 template — [docs/BULK_PROVISIONING.md](docs/BULK_PROVISIONING.md).
@@ -138,6 +138,8 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 | [docs/LINUX_TEMPLATE.md](docs/LINUX_TEMPLATE.md) | Linux cloud-init golden image + API |
 | [docs/VALIDATED_MATRIX.md](docs/VALIDATED_MATRIX.md) | Lab-tested OS/edition matrix + community asks |
 | [docs/SMOKE_BACKLOG.md](docs/SMOKE_BACKLOG.md) | Lab smoke runner, open checks and recent results |
+| [scripts/get-guestos.sh](scripts/get-guestos.sh) | Copy-paste bootstrap: check Docker/Podman, pull images, start the CLI installer |
+| [scripts/guestos_install.py](scripts/guestos_install.py) | CLI installer: fill `.env`, verify Proxmox and health |
 | [docs/BULK_PROVISIONING.md](docs/BULK_PROVISIONING.md) | Batch provisioning, quotas, caps |
 | [docs/TLS_PRODUCTION.md](docs/TLS_PRODUCTION.md) | Trusted TLS / `PROXMOX_VERIFY_SSL` |
 | [docs/PDM_INTEGRATION.md](docs/PDM_INTEGRATION.md) | Machine API + PDM + lab notes |
@@ -149,6 +151,24 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 | [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md) | MCP server + Agent Skill so Claude, Cursor and other agents can drive GuestOS (no passwords through the agent) |
 
 ### Docker Compose (recommended)
+
+**Copy-paste bootstrap** (Docker or Podman must already be installed). From a
+checkout:
+
+```bash
+bash scripts/get-guestos.sh
+```
+
+That checks Compose v2, pulls the GHCR images, and starts the CLI installer.
+To fetch this branch without a prior clone:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Stackvolve/proxmox-guestos-customization/feat/cli-installer/scripts/get-guestos.sh | bash -s -- --ref feat/cli-installer
+```
+
+**CLI installer:** `python3 scripts/guestos_install.py` fills `.env`, verifies
+Proxmox login / bridge / storage, and can start Compose. Details:
+[docs/INSTALL.md](docs/INSTALL.md#20-copy-paste-bootstrap-recommended).
 
 **Option A — pull pre-built image from GHCR** (no local build; needs a published release image):
 

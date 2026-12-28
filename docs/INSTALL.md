@@ -306,6 +306,65 @@ log says why. Once Sysprep has started, GuestOS never switches.
 
 ## 2. Install GuestOS (required)
 
+### 2.0 Copy-paste bootstrap (recommended)
+
+On a Linux host that already has **Docker Engine + Compose v2** or **Podman
+with Compose v2**, plus `curl` and `python3`, run the bootstrap from a
+checkout:
+
+```bash
+bash scripts/get-guestos.sh --check
+bash scripts/get-guestos.sh
+```
+
+The bootstrap checks that Docker or Podman and Compose v2 are on `PATH`,
+pulls the GHCR images, then starts the interactive CLI installer. It does
+**not** install Docker or Podman for you.
+
+To fetch this branch without a prior clone:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Stackvolve/proxmox-guestos-customization/feat/cli-installer/scripts/get-guestos.sh | bash -s -- --ref feat/cli-installer
+```
+
+`--ref` is required while testing this branch, so the bootstrap clones the
+same code that contains the installer. After a release lands on `main`, the
+ref can be `main` or a version tag.
+
+Useful flags: `--dir /opt/guestos`, `--ref feat/cli-installer`, `--build`
+(local Dockerfile instead of GHCR), `--skip-pull`. Extra arguments after `--`
+go to `scripts/guestos_install.py`.
+
+### 2.0.1 CLI installer
+
+From the repo root, after the host packages in §1:
+
+```bash
+python3 scripts/guestos_install.py
+```
+
+The installer asks for the Proxmox host, API user and password, bridge, optional
+pool and Windows ISO storage, TLS hostname, and an optional domain-join profile.
+It generates `SECRET_KEY` and `GUESTOS_API_TOKEN`, writes `.env` with mode
+`600`, can create a lab self-signed certificate, and can start Compose.
+
+It then verifies the values: required fields are not placeholders, Proxmox
+login works, the bridge / pool / ISO storage exist, and (after start)
+`/api/health` answers. Passwords are not printed.
+
+```bash
+# Re-check an existing install
+python3 scripts/guestos_install.py verify
+
+# Non-interactive (password from the environment)
+export GUESTOS_INSTALL_PROXMOX_PASSWORD='…'
+python3 scripts/guestos_install.py --yes --proxmox-host pve.example \
+  --proxmox-user guestos@pve --bridge vmbr0 --tls-host guestos.example \
+  --lab-tls --ghcr --start
+```
+
+The sections below are the same steps by hand.
+
 ### 2.1 Place the code
 
 ```bash
