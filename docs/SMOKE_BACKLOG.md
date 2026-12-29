@@ -36,9 +36,7 @@ These follow-ups are optional after the Server 2019 and Server 2025 encrypt smok
 | ID | Item | Why | How to verify |
 |----|------|-----|----------------|
 | `cd-encrypt-sku-log-mask` | Mask SMBIOS `sku` in smoke and debug logs | PVE config dumps currently print the one-time key during the build. That log is enough to decrypt a copied ISO. | A later encrypt smoke `run.log` shows `sku=` redacted, while the job still sets and clears the key. |
-| `cd-watch-live` | Install `GuestOS-CdWatch` on one Windows template and smoke encrypt CD start | Without the watcher, GuestOS still starts `RUN.PS1` through the guest agent after 120 s. | Worker log shows the CD started Sysprep, the guest has the `GuestOS-CdWatch` task, and Sysprep is not started twice. |
-| `cd-encrypt-fallback` | Decide and document CD-failure fallback when encrypt is on | Today GuestOS writes plaintext files through the agent, which undoes ISO protection for that build. | Job log and docs match the chosen policy. |
-| `cd-encrypt-runbook` | Update leftover-ISO wording for encrypt-on | [FAILURE_RUNBOOK.md](FAILURE_RUNBOOK.md) still says a leftover ISO holds the Administrator password. | Runbook says ciphertext, and that `sku` may still be set if cleanup failed. |
+| `cd-encrypt-fallback` | Break the CD on purpose with encrypt on (for example, revoke `VM.Config.HWType`) | The build must stop instead of writing the files through the agent. Covered by unit tests only. | Job FAILURE with `error_code=setup_cd_encrypted`, no setup files in the guest, `sku` cleared, ISO removed. |
 | `cd-encrypt-win11` | Optional Win11 encrypt smoke | Live encrypt coverage is Server 2019 and Server 2025 only. | Win11 DHCP+AD SUCCESS, worker `started from the setup CD`, `sku` cleared, ISO removed. |
 | `cd-encrypt-s2022` | Optional Server 2022 encrypt smoke from template `130` | Same coverage gap as Win11. | Server 2022 DHCP+AD SUCCESS, worker `started from the setup CD`, `sku` cleared, ISO removed. |
 
@@ -73,4 +71,4 @@ These follow-ups are optional after the Server 2019 and Server 2025 encrypt smok
 2. Late join into a real OU with a least-privilege account (**`addcomputer-real-ou-least-privilege`**), then sealed template `122` (**`sealed-template`**).
 3. Optionally set Proxmox `localtime=1` on Windows templates and re-check (**`ntp-pve-localtime`**).
 4. Update this file: move open → done with host/VMID/date.
-5. Optional CD-encrypt follow-ups only if asked (**`cd-encrypt-sku-log-mask`**, **`cd-watch-live`**, **`cd-encrypt-fallback`**, **`cd-encrypt-runbook`**, **`cd-encrypt-win11`**, **`cd-encrypt-s2022`**).
+5. Optional CD-encrypt follow-ups only if asked (**`cd-encrypt-sku-log-mask`**, **`cd-encrypt-fallback`**, **`cd-encrypt-win11`**, **`cd-encrypt-s2022`**).

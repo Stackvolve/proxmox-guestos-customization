@@ -316,6 +316,10 @@ function Scrub-GuestOsSetupArtifacts {
     if ($PSCommandPath) {
         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
     }
+    # The 2.13.0 release candidates offered a template task that ran any CD labeled
+    # GUESTOS_* as SYSTEM. It must not stay in a finished VM.
+    Unregister-ScheduledTask -TaskName 'GuestOS-CdWatch' -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath 'C:\Windows\System32\GuestOS-CdWatch.ps1' -Force -ErrorAction SilentlyContinue
 }
 function Wait-GuestOsNetworkReady {
     param([int]$TimeoutSeconds = 300)

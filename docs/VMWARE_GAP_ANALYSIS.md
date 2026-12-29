@@ -168,7 +168,6 @@ That split does **not** protect against:
 - Root on the Proxmox node (ISO file + VM config)
 - GuestOS itself (task secrets and `.env` profiles)
 - The guest disk after decrypt: unattend still uses `<PlainText>true</PlainText>` until `setup.ps1` scrub
-- CD failure fallback: GuestOS then writes plaintext files through the guest agent
 
 vSphere keeps Spec secrets encrypted in VCDB. During Windows customization it still generates an unattend answer file on the guest. GuestOS CD encryption is a narrower control: it stops the setup ISO itself from being a password file.
 
@@ -215,7 +214,7 @@ Not implemented by this document.
 | P1 | Split join secrets from durable `SetupPs1B64`, or scrub join blob earlier after successful `Add-Computer` | Shorten HKLM secret lifetime |
 | P1 | ~~Optional Microsoft-Windows-UnattendedJoin~~ — Enterprise Offline Domain Join | Spec-parity join *timing* without credentials in the guest; Community stays on late `Add-Computer` |
 | P2 | Encrypt-at-rest for `DOMAIN_PROFILES_JSON` (or external secret store) | Reduce GuestOS-host plaintext AD creds |
-| P2 | Optional CD-encrypt follow-ups in [SMOKE_BACKLOG.md](SMOKE_BACKLOG.md): mask `sku` in smoke logs, live `GuestOS-CdWatch`, encrypt-on fallback policy, leftover-ISO runbook wording, Win11 / Server 2022 encrypt smokes | Close remaining CD-path holes without treating them as required for the current encrypt work |
+| P2 | Optional CD-encrypt follow-ups in [SMOKE_BACKLOG.md](SMOKE_BACKLOG.md): mask `sku` in smoke logs, live check of a failing encrypted CD, Win11 / Server 2022 encrypt smokes | Close remaining CD-path holes without treating them as required for the current encrypt work |
 | P3 | Lab: Server 2022 static+AD row; real-OU late join with a least-privilege account on the current build; Windows multi-NIC smoke | Close matrix gaps |
 
 A configurable “SUCCESS with WARNING when only join fails” flag is **not** recommended as default: current verify already **fails the job** when join was requested and `PartOfDomain` is false. That matches typical VMware customization failure. The remaining difference is that the guest is left at a login screen (workgroup) instead of stuck mid-OOBE.

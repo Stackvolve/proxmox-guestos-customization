@@ -74,6 +74,12 @@ def get_proxmox_api():
             password = app.config['PROXMOX_PASSWORD']
             token_id = app.config.get('PROXMOX_TOKEN_ID') or ''
             token_secret = app.config.get('PROXMOX_TOKEN_SECRET') or ''
+            auth = app.config.get('PROXMOX_AUTH') or ''
+            if auth == 'password':
+                token_id = token_secret = ''
+            elif auth == 'token' and not (token_id and token_secret):
+                logging.error('PROXMOX_AUTH=token needs PROXMOX_TOKEN_ID and PROXMOX_TOKEN_SECRET')
+                return None
             verify_ssl = app.config.get('PROXMOX_VERIFY_SSL', False)
         kwargs = {
             'user': user,
@@ -1770,16 +1776,9 @@ def read_guest_file_result(vmid, path):
         return None, False
     if isinstance(content, bytes):
         return content.decode('utf-8', errors='replace'), False
-    text = str(content)
-    try:
-        decoded = base64.b64decode(text, validate=True)
-        # PVE returns canonical base64. Plain guest text such as "starting"
-        # can also decode, so keep it unless re-encoding matches.
-        if decoded and base64.b64encode(decoded).decode('ascii') == text.strip():
-            return decoded.decode('utf-8', errors='replace'), False
-    except Exception:  # noqa: BLE001
-        pass
-    return text, False
+    # Proxmox has already decoded the agent's base64. Decoding once more would turn
+    # plain words such as "starting" or "done" into garbage.
+    return str(content), False
 
 
 def _ensure_guest_parent_dir(vmid, file_path):

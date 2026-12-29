@@ -422,12 +422,43 @@ def test_plaintext_cd_does_not_touch_smbios(app, pve, cd):
     assert files['FILE1.BIN'] == b'<xml/>'
 
 
-def test_encrypted_cd_accepts_a_watcher_shutdown(app, pve, monkeypatch):
+def test_encrypted_cd_is_started_through_the_agent_at_once(app, pve, monkeypatch):
     monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
-    sent = _guest(monkeypatch, ['state starting'])
+    sent = _guest(monkeypatch, ['state sysprep'])
+    began = pve.clock[0]
     with app.app_context():
         cd = SetupCd('guestos-cd', print)
         cd.prepare(VMID)
-        pve.vm_status = 'stopped'
         cd.run(lambda _msg: None)
-    assert sent == []
+    assert len(sent) == 1 and pve.clock[0] == began
+
+
+@pytest.mark.parametrize('break_it', ['prepare', 'key', 'upload', 'guest'])
+def test_an_encrypted_build_stops_when_its_cd_fails(app, pve, monkeypatch, break_it):
+    monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
+    _guest(monkeypatch, ['state failed SMBIOS SKU is empty; the setup CD key is missing'])
+    if break_it in ('key', 'upload'):
+        pve.fail['config' if break_it == 'key' else 'upload'] = ResourceException(403, 'Forbidden', '')
+    calls, status, log = _build(
+        app, monkeypatch, storage='' if break_it == 'prepare' else 'guestos-cd', file_delivery='cd')
+    assert status == 'FAILURE'
+    assert calls['write_files'] == 0 and calls['sysprep_cmd'] == 0
+    assert 'encrypted setup CD could not be used' in log and PASSWORD not in log
+    assert pve.isos == {} and 'sku=' not in (pve.config.get('smbios1') or '')
+
+
+def test_an_encrypted_server_still_takes_the_agent_when_asked(app, pve, monkeypatch):
+    monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
+    calls, status, _log = _build(app, monkeypatch, file_delivery='agent')
+    assert status == 'SUCCESS' and calls['write_files'] == 1
+
+
+def test_a_missing_key_is_reported_to_guestos(app, pve, monkeypatch):
+    monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
+    with app.app_context():
+        cd = SetupCd('guestos-cd', print)
+        cd.prepare(VMID)
+        cd.insert([('C:\\a', b'a')], b'b')
+    script = _read(pve.isos[cd.volume]['raw'])[1]['RUN.PS1'].decode('utf-8-sig')
+    # Inside the try block, whose catch writes the "failed" state.
+    assert script.index("Set-State 'copying'") < script.index('$key = Get-CdKey') < script.index("Set-State ('failed '")

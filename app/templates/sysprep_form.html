@@ -1024,17 +1024,30 @@
             var endpoint = isBulk
                 ? '{{ url_for('start_sysprep_bulk_workflow') }}'
                 : '{{ url_for('start_sysprep_workflow') }}';
-            var result = await GuestOSForms.postJson(endpoint, payload);
-            if (result.ok) {
-                if (isBulk && result.body.batch_id) {
-                    window.location.href = '{{ url_for('jobs_page') }}?batch_id=' + encodeURIComponent(result.body.batch_id);
-                } else {
-                    window.location.href = '{{ url_for('workflow', task_id='') }}' + result.body.task_id;
+            var note = (document.getElementById('join_domain_checkbox').checked
+                ? 'Checking the template, the limits and Active Directory.'
+                : 'Checking the template and the limits.') +
+                ' This can take a while. The job page opens by itself.';
+            await GuestOSForms.runBusy(form, document.getElementById('wizard-submit'), note, async function () {
+                var result;
+                try {
+                    result = await GuestOSForms.postJson(endpoint, payload);
+                } catch (err) {
+                    GuestOSForms.showFormAlert(alertBox, GuestOSForms.CONNECTION_FAILED);
+                    return false;
                 }
-                return;
-            }
-            GuestOSForms.mapServerErrors(form, result.body.errors);
-            GuestOSForms.showFormAlert(alertBox, result.body.error || 'Error starting Sysprep workflow.', result.body.errors);
+                if (result.ok) {
+                    if (isBulk && result.body.batch_id) {
+                        window.location.href = '{{ url_for('jobs_page') }}?batch_id=' + encodeURIComponent(result.body.batch_id);
+                    } else {
+                        window.location.href = '{{ url_for('workflow', task_id='') }}' + result.body.task_id;
+                    }
+                    return true;
+                }
+                GuestOSForms.mapServerErrors(form, result.body.errors);
+                GuestOSForms.showFormAlert(alertBox, result.body.error || 'Error starting Sysprep workflow.', result.body.errors);
+                return false;
+            });
         }
     });
 })();

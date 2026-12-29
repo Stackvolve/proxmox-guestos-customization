@@ -42,12 +42,17 @@ _SEE_CD_SECONDS = 90
 _COPY_SECONDS = 300
 _ANSWER_SECONDS = 900
 _POLL_SECONDS = 5
-# How long to wait for a template watcher to start Sysprep before asking QGA.
-_WATCH_SECONDS = 120
 
 
 class SetupCdUnusable(Exception):
-    """The CD did not work and Sysprep cannot have started: the agent may take over."""
+    """The CD did not work and Sysprep cannot have started: the agent may take over.
+
+    Not with ``WINDOWS_CD_ENCRYPT``: the agent would write the same files unencrypted.
+    """
+
+
+class EncryptedSetupCdFailed(Exception):
+    """WINDOWS_CD_ENCRYPT is on and the CD did not work: the build must stop."""
 
 
 def _reason(exc):
@@ -329,8 +334,6 @@ class SetupCd:
         began = time.time()
         first_state = problem = None
         started = False
-        if self.encrypt and self._wait_for_watcher():
-            return
         while time.time() - began < _ANSWER_SECONDS:
             if self._stopped():
                 return
@@ -363,24 +366,6 @@ class SetupCd:
             'The guest agent did not say whether the setup CD started Sysprep, and the VM is still '
             f'running. Not started a second time. See {self.base}.log in the guest.'
         )
-
-    def _wait_for_watcher(self):
-        """True when a template watcher already started Sysprep.
-
-        Uses only Proxmox VM status and, when the agent answers, the state file.
-        A silent agent is not a failure: the VM shutting down is enough.
-        """
-        deadline = time.time() + _WATCH_SECONDS
-        while time.time() < deadline:
-            if self._stopped():
-                return True
-            state = self._read_state()
-            if state and state.startswith('sysprep'):
-                return True
-            if state and state.startswith('failed'):
-                raise SetupCdUnusable(state[len('failed'):].strip() or 'the script on the CD failed')
-            time.sleep(_POLL_SECONDS)
-        return False
 
     def _stopped(self):
         try:

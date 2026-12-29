@@ -1,7 +1,12 @@
 """CLI installer helpers: .env render, field checks, live inventory checks."""
 import importlib.util
+import json
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
+from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location(
@@ -323,3 +328,159 @@ def test_prompt_secret_requires_value_when_empty(monkeypatch):
 def test_split_token_id_accepts_full_or_short():
     assert install.split_token_id('guestos@pve', 'api') == ('guestos@pve', 'api')
     assert install.split_token_id('guestos@pve', 'guestos@pve!api') == ('guestos@pve', 'api')
+
+
+INVENTORY = {'version': {}, 'nodes': ['pve'], 'bridges': {'pve': ['vmbr0']}, 'storages': {}, 'pools': [],
+             'permissions': {}}
+
+
+@pytest.mark.parametrize('value', [
+    'plain', "a'b", 'a$b', "a'$b", 'a\\b', "a\\'b", "a #b'", 'a"b', 'a"b\'c$d\\e', 'ends\\', "'x", ' x ',
+    '{"Lab":{"domain_username":"LAB\\\\user"}}',
+])
+def test_env_values_survive_every_reader(tmp_path, value):
+    path = tmp_path / '.env'
+    install.write_env(path, install.render_env('', {'K': value}))
+    assert install.load_env(path)['K'] == value
+    assert dotenv_values(path)['K'] == value
+
+
+def test_a_second_run_keeps_what_the_first_one_wrote(tmp_path):
+    path = tmp_path / '.env'
+    text = "# mine\nA=1 # why\nB='it\\'s'\n# C=\nC=old\nexport D=x\n"
+    path.write_text(text, encoding='utf-8')
+    assert install.render_env(text, install.load_env(path)) == text
+    changed = install.render_env(text, {**install.load_env(path), 'C': 'new'})
+    assert changed == text.replace('C=old', 'C=new')
+
+
+def test_the_old_env_is_backed_up(tmp_path):
+    path = tmp_path / '.env'
+    install.write_env(path, 'A=1\n')
+    assert install.write_env(path, 'A=1\n') is None
+    backup = install.write_env(path, 'A=2\n')
+    assert backup.read_text(encoding='utf-8') == 'A=1\n' and path.read_text(encoding='utf-8') == 'A=2\n'
+    assert oct(backup.stat().st_mode & 0o777) == '0o600'
+    # It holds passwords: neither Git nor an image build may pick it up.
+    for name in ('.gitignore', '.dockerignore'):
+        assert '.env.backup-*' in (ROOT / name).read_text(encoding='utf-8').splitlines()
+
+
+def _answers(monkeypatch, answers):
+    asked = []
+
+    def reply(label):
+        asked.append(label)
+        return next((value for key, value in answers.items() if label.startswith(key)), '')
+
+    monkeypatch.setattr('builtins.input', reply)
+    monkeypatch.setattr(install.getpass, 'getpass', reply)
+    return asked
+
+
+def test_adding_a_domain_profile_keeps_the_others(monkeypatch):
+    saved = json.dumps({'Prod': {'domain_name': 'prod.test', 'domain_password': 'x'}})
+    _answers(monkeypatch, {'Profile name': 'New', 'Domain name': 'new.test', 'Join password': 'pw'})
+    assert list(json.loads(install.add_domain_profile(saved))) == ['Prod', 'New']
+    _answers(monkeypatch, {'Profile name': 'Prod'})
+    assert install.add_domain_profile(saved) == saved
+
+
+def test_the_short_run_asks_little_and_changes_nothing_else(monkeypatch):
+    monkeypatch.setattr(install.Pve, 'login', lambda self: None)
+    monkeypatch.setattr(install, 'pve_inventory', lambda _pve: INVENTORY)
+    monkeypatch.setattr(install, 'local_address', lambda: '192.0.2.7')
+    asked = _answers(monkeypatch, {'Proxmox host': 'pve.lab', 'API token secret': 's3cret'})
+    values = install.collect_interactive({'PROXMOX_HOST': 'pve.example.com'})
+    assert len(asked) == 7
+    assert values['PROXMOX_AUTH'] == 'token' and values['GUESTOS_TLS_HOST'] == '192.0.2.7'
+    assert values['PRIMARY_BRIDGE'] == 'vmbr0' and values['SECRET_KEY'] and values['GUESTOS_API_TOKEN']
+
+    profiles = json.dumps({'Prod': {'domain_name': 'prod.test', 'domain_password': 'x'}})
+    saved = {**{k: v for k, v in values.items() if k[0] != '_'}, 'DOMAIN_PROFILES_JSON': profiles,
+             'PROXMOX_POOL': 'vms', 'WINDOWS_FILES_STORAGE': 'cd', 'REDIS_PASSWORD': 'r'}
+    _answers(monkeypatch, {})
+    again = install.collect_interactive(saved)
+    assert {k: v for k, v in again.items() if k[0] != '_'} == {**saved, 'PROXMOX_PASSWORD': ''}
+
+
+def test_the_chosen_login_is_the_one_that_is_checked():
+    env = {'PROXMOX_HOST': 'h', 'PROXMOX_USER': 'u@pve', 'PROXMOX_PASSWORD': 'pw', 'PROXMOX_TOKEN_ID': 't',
+           'PROXMOX_TOKEN_SECRET': 'old', 'PROXMOX_AUTH': 'password'}
+    assert install.pve_from_env(env).token_secret == ''
+    assert install.pve_from_env({**env, 'PROXMOX_AUTH': 'token'}).token_secret == 'old'
+
+
+def test_a_password_on_the_command_line_replaces_a_saved_token():
+    args = install.build_parser().parse_args(['--yes', '--proxmox-password', 'pw'])
+    values = install.collect_noninteractive(args, {'PROXMOX_AUTH': 'token', 'PROXMOX_TOKEN_SECRET': 'old'})
+    assert values['PROXMOX_AUTH'] == 'password'
+
+
+def test_health_is_retried_while_guestos_starts(monkeypatch):
+    results = [install.InstallError('HTTP 502'), install.InstallError('no'), {'version': {}, 'health': {}}]
+
+    def check(_url, insecure=False):
+        result = results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(install, 'check_health', check)
+    monkeypatch.setattr(install.time, 'sleep', lambda _s: None)
+    assert install.wait_for_health('https://x') == {'version': {}, 'health': {}}
+
+
+def test_local_compose_changes_stay_in_use(tmp_path, monkeypatch):
+    monkeypatch.setattr(install, 'REPO_ROOT', tmp_path)
+    assert install.compose_files() == ['docker-compose.yml', 'docker-compose.ghcr.yml']
+    (tmp_path / 'docker-compose.override.yml').write_text('services: {}\n', encoding='utf-8')
+    assert install.compose_files()[-1] == 'docker-compose.override.yml'
+
+
+@pytest.mark.parametrize('host, entry', [('guestos.lab', 'DNS:guestos.lab'), ('192.0.2.7', 'IP Address:192.0.2.7')])
+def test_self_signed_certificate_for_a_name_or_an_address(tmp_path, host, entry):
+    script = tmp_path / 'gen-selfsigned.sh'
+    shutil.copy(ROOT / 'deploy' / 'caddy' / 'gen-selfsigned.sh', script)
+    subprocess.run(['bash', str(script), host], check=True, capture_output=True)
+    shown = subprocess.run(['openssl', 'x509', '-in', str(tmp_path / 'certs' / 'cert.pem'), '-noout', '-text'],
+                           check=True, capture_output=True, text=True).stdout
+    assert entry in shown
+
+
+def _bootstrap(tmp_path, commands):
+    script = (ROOT / 'scripts' / 'get-guestos.sh').read_text(encoding='utf-8')
+    (tmp_path / 'lib.sh').write_text(script.split('# Keep this call last.')[0], encoding='utf-8')
+    return subprocess.run(['bash', '-c', f'source ./lib.sh; {commands}'], cwd=tmp_path,
+                          capture_output=True, text=True)
+
+
+def test_an_update_does_not_overwrite_local_edits(tmp_path):
+    def git(*args, cwd='origin'):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t.test', *args],
+                       cwd=tmp_path / cwd, check=True, capture_output=True)
+
+    (tmp_path / 'origin').mkdir()
+    compose = tmp_path / 'origin' / 'docker-compose.yml'
+    git('init', '-q')
+    for tag in ('v1', 'v2'):
+        compose.write_text(f'{tag}\n', encoding='utf-8')
+        git('add', '.')
+        git('commit', '-qm', tag)
+        git('tag', tag)
+    git('clone', '-q', '--branch', 'v1', 'origin', 'here', cwd='.')
+    mine = tmp_path / 'here' / 'docker-compose.yml'
+    mine.write_text('my edit\n', encoding='utf-8')
+    refused = _bootstrap(tmp_path, 'fetch_project here v2')
+    assert refused.returncode == 1 and 'docker-compose.override.yml' in refused.stderr
+    assert mine.read_text(encoding='utf-8') == 'my edit\n'
+    git('checkout', '--', 'docker-compose.yml', cwd='here')
+    assert _bootstrap(tmp_path, 'fetch_project here v2').returncode == 0
+    assert mine.read_text(encoding='utf-8') == 'v2\n'
+
+
+def test_the_installer_starts_without_extra_arguments(tmp_path):
+    (tmp_path / 'scripts').mkdir()
+    (tmp_path / 'scripts' / 'guestos_install.py').write_text('import sys; print(sys.argv[1:])', encoding='utf-8')
+    ran = _bootstrap(tmp_path, 'run_installer .')
+    assert ran.returncode == 0 and "['--ghcr']" in ran.stdout, ran.stderr

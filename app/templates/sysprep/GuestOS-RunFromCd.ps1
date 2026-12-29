@@ -1,6 +1,5 @@
 # Runs from the GuestOS setup CD as a one-off SYSTEM scheduled task, so a lost
 # guest agent reply or an agent restart cannot interrupt it (app/setup_cd.py).
-# A template watcher (GuestOS-CdWatch) can start the same script with no agent.
 #
 # {{ base }}.state  what GuestOS reads: starting, copying, failed <why>, sysprep
 # {{ base }}.claim  created once, either here ("sysprep") or by GuestOS ("agent").
@@ -69,7 +68,6 @@ function Unprotect-CdBytes([byte[]]$blob) {
         $hmac.Dispose()
     }
 }
-$key = Get-CdKey
 {% endif %}
 
 function Write-Checked([byte[]]$bytes, [string]$path) {
@@ -90,8 +88,11 @@ function Write-Checked([byte[]]$bytes, [string]$path) {
 }
 
 try {
-    if (Test-Path -LiteralPath "$base.claim") { exit 0 }
     Set-State 'copying'
+{% if decrypt %}
+    # In here, so that GuestOS reads the reason when the key is missing.
+    $key = Get-CdKey
+{% endif %}
 
     # A template that was itself customized can still run the old setup task.
     Unregister-ScheduledTask -TaskName 'GuestOS-Setup' -Confirm:$false -ErrorAction SilentlyContinue
@@ -125,8 +126,6 @@ try {
     $claim.Write($word, 0, $word.Length)
     $claim.Close()
 } catch {
-    $who = [string](Get-Content -LiteralPath "$base.claim" -Raw -ErrorAction SilentlyContinue)
-    if ($who -eq 'sysprep' -or $who -eq 'agent') { exit 0 }
     Set-State ('failed ' + $_.Exception.Message)
     Unregister-ScheduledTask -TaskName '{{ task }}' -Confirm:$false -ErrorAction SilentlyContinue
     exit 1

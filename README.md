@@ -351,7 +351,7 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `SYSPREP_RESTART_IF_PENDING` | `true` | `probe` mode: if Windows still reports a pending reboot after the readiness wait (template captured mid-servicing), restart the clone once before Sysprep. Fixing the template removes the extra restart. |
 | `SYSPREP_APPX_GUARD` | `true` | Windows 10/11 clones: block Store auto-updates before Sysprep (restored by `setup.ps1` afterwards). If Sysprep still fails with "installed for a user, but not provisioned for all users" (0x80073cf2), remove exactly the apps Sysprep named and run Sysprep once more. Server editions are skipped. |
 | `WINDOWS_AGENT_PIN` | `false` | Not widely tested yet. Windows clones: keep the VirtIO serial interrupt and the guest agent on CPU 0, so that agent replies are not lost with more than two CPUs. Adds one restart to workgroup builds with more than two CPUs ([details and undo](docs/WINDOWS_TEMPLATE.md#guest-agent-on-one-cpu)) |
-| `WINDOWS_CD_ENCRYPT` | `false` | Encrypt the setup CD. The one-time key goes in SMBIOS `sku`, not on the ISO. Optional template watcher starts the CD with no guest agent ([how](docs/INSTALL.md#windows-setup-files-on-a-cd)) |
+| `WINDOWS_CD_ENCRYPT` | `false` | Encrypt the setup CD. The one-time key goes in SMBIOS `sku`, not on the ISO. If the CD fails, the build stops instead of using the agent ([how](docs/INSTALL.md#windows-setup-files-on-a-cd)) |
 
 Proxmox privilege checklist: [docs/INSTALL.md](docs/INSTALL.md#proxmox-privileges).
 

@@ -233,9 +233,16 @@ fetch_project() {
   if [[ -d "$dest/.git" ]]; then
     dest="$(cd "$dest" && pwd)"
     info "Updating existing checkout in $dest"
+    local changed
+    changed="$(git_in "$dest" status --porcelain --untracked-files=no)" \
+      || fail "Could not read the state of $dest"
+    if [[ -n "$changed" ]]; then
+      printf '%s\n' "$changed" >&2
+      fail "Files in $dest were changed by hand, and an update would overwrite them. Move Compose changes to docker-compose.override.yml, then undo the edits (git -C $dest checkout -- FILE) and run this again."
+    fi
     git_in "$dest" fetch --tags --force origin
-    if ! git_in "$dest" checkout --force "$ref"; then
-      git_in "$dest" checkout --force -B "$ref" "origin/$ref"
+    if ! git_in "$dest" checkout "$ref"; then
+      git_in "$dest" checkout -B "$ref" "origin/$ref"
     fi
     git_in "$dest" pull --ff-only origin "$ref" 2>/dev/null || true
     return 0
@@ -301,12 +308,14 @@ pull_images() {
 run_installer() {
   local dest="$1"
   shift
-  local -a extra=("$@")
   local -a installer=(python3 scripts/guestos_install.py)
   if [[ "$BUILD_LOCAL" -eq 0 ]]; then
     installer+=(--ghcr)
   fi
-  installer+=("${extra[@]}")
+  # Not "$@" on its own: bash before 4.4 calls an empty list unset.
+  if [[ $# -gt 0 ]]; then
+    installer+=("$@")
+  fi
   info "Starting the CLI installer in $dest"
   (
     cd "$dest"

@@ -144,6 +144,7 @@ python3 -c 'import secrets; print(secrets.token_urlsafe(32))'  # GUESTOS_API_TOK
 
 GuestOS authenticates to PVE with `PROXMOX_USER` + `PROXMOX_PASSWORD`, or with
 an API token (`PROXMOX_AUTH=token`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`).
+`PROXMOX_AUTH` decides which one is used when both are set.
 Prefer a dedicated least-privilege user over `root@pam`.
 See **Proxmox privileges** below.
 
@@ -279,9 +280,8 @@ for those minutes. Use a **separate storage** that no other account can read, no
 your normal ISO storage. `WINDOWS_CD_ENCRYPT=true` puts ciphertext on the ISO
 and the one-time key in the clone's SMBIOS `sku` for those same minutes. Anyone
 who can read the VM config during the build can read that key. Setting `sku`
-needs `VM.Config.HWType`. The guest reads that value from the BIOS SKU string. A template watcher (`GuestOS-CdWatch`) can start the
-CD script with no guest-agent command; without the watcher, GuestOS waits two
-minutes and then starts the script through the agent. Run as root on a node, with your GuestOS user:
+needs `VM.Config.HWType`. The guest reads that value from the BIOS SKU string.
+Run as root on a node, with your GuestOS user:
 
 ```bash
 pvesm add dir guestos-cd --path /var/lib/guestos-cd --content iso
@@ -302,6 +302,11 @@ agent the default again and keeps the CD as a choice. Without
 
 If the CD cannot be used, the build goes on through the guest agent and the job
 log says why. Once Sysprep has started, GuestOS never switches.
+
+With `WINDOWS_CD_ENCRYPT=true` there is no such fallback, because the agent would
+write the same files unencrypted. The job fails with
+`error_code=setup_cd_encrypted` and names the cause. A start that asks for
+`"file_delivery": "agent"` still uses the agent.
 
 #### What you do *not* need
 
@@ -351,17 +356,25 @@ From the repo root, after the host packages in §1:
 python3 scripts/guestos_install.py
 ```
 
-The installer first asks whether Proxmox auth is username/password or an API
-token. It then asks for the host and credentials, verifies them immediately,
-and keeps the current password or token secret when you press Enter. After that
-it asks for the bridge, optional pool and Windows ISO storage, TLS hostname,
-and an optional domain-join profile.
-It generates `SECRET_KEY` and `GUESTOS_API_TOKEN`, writes `.env` with mode
-`600`, can create a lab self-signed certificate, and can start Compose.
+The installer asks for the Proxmox login (API token or password), checks it at
+once, and asks for the address people will open in the browser. It asks for the
+bridge only if Proxmox has more than one. Everything else gets a default:
 
-It then verifies the values: required fields are not placeholders, Proxmox
-login works, the bridge / pool / ISO storage exist, and (after start)
-`/api/health` answers. Passwords are not printed.
+- `SECRET_KEY` and `GUESTOS_API_TOKEN` are generated.
+- A self-signed certificate is created if there is none in `deploy/caddy/certs`.
+- GuestOS is started, and the installer waits up to two minutes for
+  `/api/health`.
+
+Use `--advanced` to be asked for every setting: resource pool, Windows setup CD,
+domain profiles, PDM launch secret, Redis password, and TLS checks.
+
+You can run it again at any time. Enter keeps the current value, a new domain
+profile is added to the saved ones, and lines of `.env` that do not change stay
+as they are. The old file is kept as `.env.backup-<date>` (mode `600`); it holds
+passwords, so delete it when you no longer need it. Passwords are not printed.
+
+The bootstrap does not update a checkout with local edits. Put Compose changes
+in `docker-compose.override.yml`: the installer includes that file.
 
 ```bash
 # Re-check an existing install
