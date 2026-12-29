@@ -114,7 +114,12 @@ def is_placeholder(value) -> bool:
     text = '' if value is None else str(value).strip()
     if text in PLACEHOLDERS:
         return True
-    return 'example.com' in text and text.endswith('.example.com')
+    return text.endswith('.example.com')
+
+
+def is_example_domain(value) -> bool:
+    """``example.com`` or a name under it, but not a real name such as ``myexample.com``."""
+    return ('.' + str(value or '').strip().rstrip('.').lower()).endswith('.example.com')
 
 
 def as_bool(value, default=False) -> bool:
@@ -212,7 +217,7 @@ def example_profiles(raw: str) -> bool:
     dicts = [profile for profile in profiles.values() if isinstance(profile, dict)]
     return bool(dicts) and all(
         is_placeholder(profile.get('domain_password'))
-        or 'example.com' in str(profile.get('domain_name') or '')
+        or is_example_domain(profile.get('domain_name'))
         for profile in dicts
     )
 
@@ -476,11 +481,10 @@ def local_address() -> str:
         return ''
 
 
-def prompt(label, default='', secret=False):
-    suffix = f' [{default}]' if default and not secret else ''
-    reader = getpass.getpass if secret else input
-    value = reader(f'{label}{suffix}: ').strip()
-    return value or default
+def prompt(label, default=''):
+    """An answer that may be shown again. Passwords go through ``prompt_secret``."""
+    suffix = f' [{default}]' if default else ''
+    return input(f'{label}{suffix}: ').strip() or default
 
 
 def prompt_secret(label, existing=''):
@@ -599,7 +603,7 @@ def add_domain_profile(raw: str) -> str:
         'dns_servers': prompt('Domain DNS servers (comma-separated)'),
         'domain_name': prompt('Domain name'),
         'domain_username': prompt('Join username (user@domain or DOMAIN\\user)'),
-        'domain_password': prompt('Join password', secret=True),
+        'domain_password': prompt_secret('Join password'),
     }
     ou = prompt('Optional target OU (OU=… DN)')
     vlan = prompt('Optional VLAN')

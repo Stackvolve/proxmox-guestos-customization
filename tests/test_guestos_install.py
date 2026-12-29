@@ -33,6 +33,15 @@ def test_placeholder_and_required_fields():
     assert any('PROXMOX_HOST' in item for item in problems)
 
 
+@pytest.mark.parametrize('domain, sample', [
+    ('example.com', True), ('corp.example.com', True), ('CORP.Example.com.', True),
+    ('myexample.com', False), ('example.com.corp.net', False), ('lab.test', False), ('', False)])
+def test_only_sample_domains_count_as_samples(domain, sample):
+    """A real domain taken for a sample would skip the checks of its profile."""
+    profiles = {'Lab': {'domain_name': domain, 'domain_username': 'nobody', 'domain_password': 'pw'}}
+    assert install.example_profiles(json.dumps(profiles)) is sample
+
+
 def test_encrypt_requires_iso_storage():
     env = {
         'SECRET_KEY': 'a' * 32,
