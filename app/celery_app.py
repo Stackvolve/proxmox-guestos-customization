@@ -59,7 +59,7 @@ from app.sysprep_verify import (
 )
 from app.guest_readiness import restart_windows_for_pending_reboot, wait_for_windows_ready
 from app.appx_guard import block_store_updates, remediate_unprovisioned_apps, summarize_block
-from app.setup_cd import SetupCd, SetupCdUnusable, wants_cd
+from app.setup_cd import EncryptedSetupCdFailed, SetupCd, SetupCdUnusable, wants_cd
 from app.sysprep_power import (
     _guest_agent_responsive,
     _wait_for_vm_stopped,
@@ -251,8 +251,17 @@ def _log_line(task_id, message):
     db.session.commit()
 
 
-def _give_up_setup_cd(task_id, progress, reason):
-    """Say why this build goes on without the setup CD. Returns the new ``use_cd``."""
+def _give_up_setup_cd(task_id, progress, reason, *, encrypted):
+    """Say why this build goes on without the setup CD. Returns the new ``use_cd``.
+
+    An encrypted CD has no fallback: the guest agent would write the same files,
+    with the passwords in them, unencrypted. The build stops instead.
+    """
+    if encrypted:
+        raise EncryptedSetupCdFailed(
+            f'The encrypted setup CD could not be used ({reason}). The build was stopped, because '
+            'the guest agent would write the setup files unencrypted. Fix the cause, or start '
+            'again with the guest agent selected (file_delivery "agent").')
     app.logger.warning("Task %s: setup CD not used: %s", task_id, reason)
     update_task_progress(
         task_id, progress, f"The setup CD could not be used ({reason}). Using the guest agent instead.")
@@ -398,8 +407,9 @@ def sysprep_workflow_task(self, task_id, data):
                 if use_cd:
                     try:
                         setup_cd.prepare(new_vmid)
+                        setup_cd.arm_key()
                     except SetupCdUnusable as e:
-                        use_cd = _give_up_setup_cd(task_id, 45, e)
+                        use_cd = _give_up_setup_cd(task_id, 45, e, encrypted=setup_cd.encrypt)
                 set_lifecycle_tag(new_vmid, 'lifecycle-booting')
                 update_task_progress(task_id, 50, "Powering on VM...")
                 power_on_vm(new_vmid)
@@ -520,7 +530,7 @@ def sysprep_workflow_task(self, task_id, data):
                         update_task_progress(
                             task_id, 85, "Setup files: delivered on a CD, which started Sysprep.")
                     except SetupCdUnusable as e:
-                        use_cd = _give_up_setup_cd(task_id, 82, e)
+                        use_cd = _give_up_setup_cd(task_id, 82, e, encrypted=setup_cd.encrypt)
                 if not use_cd:
                     _write_sysprep_files(
                         new_vmid, unattended_xml, setup_ps1, setup_complete, data=data
@@ -625,6 +635,16 @@ def sysprep_workflow_task(self, task_id, data):
                 vmid=new_vmid,
                 hostname=hostname,
                 error_code='time_limit',
+                data=data,
+            )
+        except EncryptedSetupCdFailed as e:
+            app.logger.error("Task %s failed: %s", task_id, e)
+            _fail_sysprep_task(
+                task_id,
+                str(e),
+                vmid=new_vmid,
+                hostname=hostname,
+                error_code='setup_cd_encrypted',
                 data=data,
             )
         except ProxmoxUnavailableError as e:

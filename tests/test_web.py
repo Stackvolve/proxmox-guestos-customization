@@ -213,6 +213,20 @@ def test_sysprep_form_wizard_includes_csrf_and_payload_fields(client, monkeypatc
     assert b'wizard-panel' in html
 
 
+@pytest.mark.parametrize('path, start', [
+    ('/sysprep_form', b'postJson(endpoint, payload)'), ('/linux_form', b'await fetch(')])
+def test_start_buttons_show_progress_and_ignore_a_second_click(client, monkeypatch, path, start):
+    """The checks before a job can take many seconds. A second click would start a second VM."""
+    monkeypatch.setattr('app.routes.get_network_bridges', lambda: [{'iface': 'vmbr0'}])
+    monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    monkeypatch.setattr('app.routes._reject_non_linux_template', lambda vmid: None)
+    _login(client)
+    html = client.get(f'{path}?template_vmid=100').data
+    assert b'class="busy-note' in html and b'role="status"' in html
+    before, _, inside = html.partition(b'await GuestOSForms.runBusy(')
+    assert start not in before and start in inside
+
+
 def test_sysprep_form_preselects_primary_bridge(client, app, monkeypatch):
     app.config['PRIMARY_BRIDGE'] = 'vmbr4'
     monkeypatch.setattr(

@@ -214,6 +214,71 @@ function Invoke-GuestOsHidden([string]$CommandLine) {
     cmd.exe /c $CommandLine | Out-Null
     return $LASTEXITCODE
 }
+function Get-GuestOsMachineSid {
+    try {
+        $acct = Get-CimInstance Win32_UserAccount -Filter "LocalAccount=True" -ErrorAction Stop |
+            Where-Object { $_.SID -like 'S-1-5-21-*-500' } |
+            Select-Object -First 1
+        if ($acct -and $acct.SID) {
+            return ([string]$acct.SID -replace '-500$', '')
+        }
+    } catch {}
+    try {
+        $admin = Get-LocalUser -ErrorAction Stop |
+            Where-Object { $_.SID.Value -like 'S-1-5-21-*-500' } |
+            Select-Object -First 1
+        if ($admin) { return ($admin.SID.Value -replace '-500$', '') }
+    } catch {}
+    return ''
+}
+function Reset-GuestOsRecycleBin {
+    param([string]$Letter)
+    # After Format-Volume, drive-letter reassignment, or Sysprep SID change,
+    # Explorer often reports a corrupted Recycle Bin ($RECYCLE.BIN). Drop it;
+    # Windows recreates a clean one.
+    $Letter = $Letter.Substring(0, 1).ToUpper()
+    $path = ('{0}:\{1}' -f $Letter, '$RECYCLE.BIN')
+    try {
+        if (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
+            Write-Output "setup.ps1: Reset Recycle Bin on ${Letter}:"
+        }
+    } catch {
+        Write-Output "setup.ps1: Recycle Bin reset skipped on ${Letter}:: $($_.Exception.Message)"
+    }
+}
+function Test-GuestOsRecycleBinCorrupted {
+    param([string]$Letter = 'C')
+    $Letter = $Letter.Substring(0, 1).ToUpper()
+    $path = ('{0}:\{1}' -f $Letter, '$RECYCLE.BIN')
+    if (-not (Test-Path -LiteralPath $path)) { return $false }
+    $machineSid = Get-GuestOsMachineSid
+    try {
+        $children = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)
+    } catch {
+        return $true
+    }
+    foreach ($child in $children) {
+        if (-not $child.PSIsContainer) { continue }
+        $name = [string]$child.Name
+        $ini = Join-Path $child.FullName 'desktop.ini'
+        if ($name -eq 'S-1-5-18') {
+            if (-not (Test-Path -LiteralPath $ini)) { return $true }
+            continue
+        }
+        if ($name -like 'S-1-5-21-*') {
+            if ($machineSid -and ($name -notlike ($machineSid + '-*'))) { return $true }
+            if (-not (Test-Path -LiteralPath $ini)) { return $true }
+        }
+    }
+    return $false
+}
+function Repair-GuestOsSystemRecycleBinIfCorrupt {
+    if (Test-GuestOsRecycleBinCorrupted -Letter 'C') {
+        Write-Output "setup.ps1: C: Recycle Bin is corrupted; resetting."
+        Reset-GuestOsRecycleBin -Letter 'C'
+    }
+}
 function Ensure-GuestOsSetupTask {
     # Leave / re-register GuestOS-Setup so AtStartup re-runs after pending_reboot.
     try {
@@ -251,6 +316,10 @@ function Scrub-GuestOsSetupArtifacts {
     if ($PSCommandPath) {
         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
     }
+    # The 2.13.0 release candidates offered a template task that ran any CD labeled
+    # GUESTOS_* as SYSTEM. It must not stay in a finished VM.
+    Unregister-ScheduledTask -TaskName 'GuestOS-CdWatch' -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath 'C:\Windows\System32\GuestOS-CdWatch.ps1' -Force -ErrorAction SilentlyContinue
 }
 function Wait-GuestOsNetworkReady {
     param([int]$TimeoutSeconds = 300)
@@ -275,6 +344,7 @@ function Wait-GuestOsNetworkReady {
 # After an intentional pagefile/domain/agent-pin reboot, finalize done and exit (no re-run).
 if (Test-GuestOsPendingReboot) {
     Write-Output "setup.ps1: pending_reboot observed -- marking setup done."
+    Repair-GuestOsSystemRecycleBinIfCorrupt
     Remove-GuestOsOobeProfiles -Attempts 3
     Restore-GuestOsStorePolicy
     Disable-GuestOsUserOobe
@@ -384,22 +454,6 @@ function Clear-GuestOsDriveLetter([string]$Letter) {
     } | ForEach-Object {
         Write-Output "setup.ps1: Freeing drive ${L}: ('$($_.FileSystemLabel)' type=$($_.DriveType))."
         Invoke-GuestOsHidden "cmd.exe /c mountvol ${L}: /d" | Out-Null
-    }
-}
-
-function Reset-GuestOsRecycleBin {
-    param([string]$Letter)
-    # After Format-Volume or drive-letter reassignment, Explorer often reports a
-    # corrupted Recycle Bin ($RECYCLE.BIN). Drop it; Windows recreates a clean one.
-    $Letter = $Letter.Substring(0, 1).ToUpper()
-    $path = ('{0}:\{1}' -f $Letter, '$RECYCLE.BIN')
-    try {
-        if (Test-Path -LiteralPath $path) {
-            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
-            Write-Output "setup.ps1: Reset Recycle Bin on ${Letter}:"
-        }
-    } catch {
-        Write-Output "setup.ps1: Recycle Bin reset skipped on ${Letter}:: $($_.Exception.Message)"
     }
 }
 
@@ -554,6 +608,7 @@ if ($pagefileLetter) {
 }
 Write-Output "setup.ps1: Disk reconcile complete."
 {% endif %}
+Repair-GuestOsSystemRecycleBinIfCorrupt
 
 # --- Network (one or more NICs from validated Base64 JSON) -----------------
 # Each entry: mac, dhcp, ip, prefix, gateway, dns[], ipv6, ip6, prefix6, gw6

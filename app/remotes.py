@@ -18,21 +18,27 @@ def lookup_pve_remote(remote_id: str) -> dict:
     host = (remote.get('host') or remote.get('proxmox_host') or '').strip()
     user = (remote.get('user') or remote.get('proxmox_user') or '').strip()
     password = remote.get('password') or remote.get('proxmox_password') or ''
-    if not host or not user or password == '':
+    token_id = (remote.get('token_id') or remote.get('token_name') or '').strip()
+    token_secret = remote.get('token_secret') or remote.get('token_value') or ''
+    if not host or not user or (password == '' and not (token_id and token_secret)):
         raise ValueError(
-            f'Remote {remote_id!r} is missing host, user, or password in config.'
+            f'Remote {remote_id!r} is missing host, user, or password/token in config.'
         )
 
     verify = remote.get('verify_ssl', remote.get('proxmox_verify_ssl'))
     if verify is None:
         verify = app.config.get('PROXMOX_VERIFY_SSL', False)
 
-    return {
+    override = {
         'host': host,
         'user': user,
         'password': password,
         'verify_ssl': as_bool(verify, False),
     }
+    if token_id and token_secret:
+        override['token_id'] = token_id
+        override['token_secret'] = token_secret
+    return override
 
 
 def resolve_pve_remote(data, field_error_fn):

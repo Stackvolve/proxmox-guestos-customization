@@ -16,6 +16,8 @@
       });
     }
     el.textContent = parts.join(' ') || 'Request failed.';
+    // The message is at the top of the page, the start button at the bottom.
+    el.scrollIntoView({ block: 'center' });
   }
 
   function clearFormAlert(el) {
@@ -1425,6 +1427,49 @@
     return { ok: response.ok, status: response.status, body: body };
   }
 
+  /**
+   * Run ``work`` once for a start button. The button shows progress at once, and
+   * further clicks do nothing, so a second click cannot start a second VM.
+   * ``work`` returns true when the page is about to change; the button then
+   * stays busy.
+   */
+  async function runBusy(form, button, note, work) {
+    if (form.getAttribute('aria-busy') === 'true') return;
+    var status = form.querySelector('.busy-note');
+    var others = Array.prototype.slice.call(form.querySelectorAll('#wizard-back')).filter(function (b) {
+      return !b.disabled;
+    });
+    var label = button.innerHTML;
+
+    function show(busy) {
+      form.setAttribute('aria-busy', busy ? 'true' : 'false');
+      button.disabled = busy;
+      others.forEach(function (b) { b.disabled = busy; });
+      if (status) status.textContent = busy ? note : '';
+      if (busy) {
+        var spinner = document.createElement('span');
+        spinner.className = 'spinner-border spinner-border-sm me-2';
+        spinner.setAttribute('aria-hidden', 'true');
+        button.replaceChildren(spinner, 'Starting…');
+      } else {
+        button.innerHTML = label;
+      }
+    }
+
+    // The browser's Back button can bring this page back as it was left.
+    window.addEventListener('pageshow', function (e) { if (e.persisted) show(false); }, { once: true });
+    show(true);
+    var leaving = false;
+    try {
+      leaving = await work();
+    } finally {
+      if (!leaving) show(false);
+    }
+  }
+
+  var CONNECTION_FAILED = 'The connection to GuestOS failed. The job may have started, ' +
+    'so look at the Jobs page before you try again.';
+
   function mapServerErrors(form, errors) {
     if (!errors || typeof errors !== 'object') return;
     Object.keys(errors).forEach(function (name) {
@@ -1454,6 +1499,8 @@
     estimateRequestedDiskGb: estimateRequestedDiskGb,
     estimateBulkDiskSumGb: estimateBulkDiskSumGb,
     postJson: postJson,
+    runBusy: runBusy,
+    CONNECTION_FAILED: CONNECTION_FAILED,
     mapServerErrors: mapServerErrors,
   };
 })(window);

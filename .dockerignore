@@ -8,6 +8,7 @@ vendor/
 .git/
 .gitignore
 .env
+.env.backup-*
 instance/
 screenshots/
 tests/

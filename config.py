@@ -65,6 +65,10 @@ def _env_bool(name, default=False):
 PROXMOX_HOST = os.environ.get('PROXMOX_HOST')
 PROXMOX_USER = os.environ.get('PROXMOX_USER')
 PROXMOX_PASSWORD = os.environ.get('PROXMOX_PASSWORD')
+# 'password' or 'token'. Empty: the token when both of its settings are there.
+PROXMOX_AUTH = (os.environ.get('PROXMOX_AUTH') or '').strip().lower()
+PROXMOX_TOKEN_ID = (os.environ.get('PROXMOX_TOKEN_ID') or '').strip()
+PROXMOX_TOKEN_SECRET = os.environ.get('PROXMOX_TOKEN_SECRET') or ''
 
 # Whether to verify the Proxmox API TLS certificate. Defaults to False to
 # preserve the common homelab setup (self-signed PVE certs), but should be set
@@ -211,7 +215,8 @@ SYSPREP_APPX_GUARD = _env_bool('SYSPREP_APPX_GUARD', True)
 WINDOWS_FILES_STORAGE = (os.environ.get('WINDOWS_FILES_STORAGE') or '').strip()
 # How the Windows setup files reach a clone, for starts that send no file_delivery:
 #   cd:    on a small CD that starts Sysprep on its own (app/setup_cd.py). Default
-#          when WINDOWS_FILES_STORAGE is set; falls back to the agent.
+#          when WINDOWS_FILES_STORAGE is set; falls back to the agent, unless
+#          WINDOWS_CD_ENCRYPT is on.
 #   agent: written through the QEMU guest agent. Default without that storage.
 WINDOWS_FILE_DELIVERY = (os.environ.get('WINDOWS_FILE_DELIVERY') or '').strip().lower()
 if WINDOWS_FILE_DELIVERY not in ('agent', 'cd'):
@@ -222,6 +227,11 @@ if WINDOWS_FILE_DELIVERY not in ('agent', 'cd'):
 # Costs one more restart in workgroup builds with more than two CPUs. Off by
 # default until it has been tested on more hardware and Windows versions.
 WINDOWS_AGENT_PIN = _env_bool('WINDOWS_AGENT_PIN', False)
+
+# Encrypt the setup CD and put the one-time key in SMBIOS sku. Off by default.
+# Applies to builds that use the CD. If that CD cannot be used, the build stops: the
+# guest agent would write the same files unencrypted.
+WINDOWS_CD_ENCRYPT = _env_bool('WINDOWS_CD_ENCRYPT', False)
 
 # Lab/smoke only: honor request fast_waits=true. Off by default in production.
 ALLOW_FAST_WAITS = _env_bool('ALLOW_FAST_WAITS', False)

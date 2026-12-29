@@ -4,8 +4,14 @@
 [![Security](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/security.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/security.yml)
 [![CodeQL](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/codeql.yml/badge.svg)](https://github.com/Stackvolve/proxmox-guestos-customization/actions/workflows/codeql.yml)
 
-**Current release: [2.12.0](VERSION)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
+**Current release: [2.12.0](https://github.com/Stackvolve/proxmox-guestos-customization/releases/tag/v2.12.0)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
 
+> **2.13.0-rc.2 — release candidate.** Optional encrypted Windows setup CDs
+> (`WINDOWS_CD_ENCRYPT`), a copy-paste CLI installer with password or API-token
+> auth, and a `setup.ps1` repair for a stale `C:` Recycle Bin after Sysprep.
+> `cryptography` is pinned at 51.0.1. This candidate is not `latest`.
+> Pin `GUESTOS_VERSION=2.13.0-rc.2`.
+>
 > **2.12.0 — Windows setup is more reliable, and first sign-in stays logged on.**
 > Windows builds put the setup files on a small CD by default once
 > `WINDOWS_FILES_STORAGE` is set, so a lost guest-agent reply no longer stalls
@@ -70,7 +76,7 @@ Windows path is **Sysprep-only** (template → clone → guest agent). In-place 
 
 ## Start here
 
-1. **Deploy GuestOS alone** (recommended first step): Docker Compose + TLS — follow [docs/INSTALL.md](docs/INSTALL.md) §1–2.
+1. **Deploy GuestOS alone** (recommended first step): copy-paste bootstrap, then Docker Compose + TLS — follow [docs/INSTALL.md](docs/INSTALL.md) §1–2.
 2. Prepare a **Windows** and/or **Linux** golden image template — [docs/WINDOWS_TEMPLATE.md](docs/WINDOWS_TEMPLATE.md), [docs/LINUX_TEMPLATE.md](docs/LINUX_TEMPLATE.md). Tag Windows templates (`windows11` / `windowsserver2019` / `windowsserver2022` / `windowsserver2025`) so caps and UI modes classify correctly.
 3. Open the UI, change the default password, run one **Clone + Sysprep** or **Linux cloud-init** smoke.
 4. *(Optional)* For VDI fleets, use **Bulk desktops** on a Win11 template — [docs/BULK_PROVISIONING.md](docs/BULK_PROVISIONING.md).
@@ -138,6 +144,8 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 | [docs/LINUX_TEMPLATE.md](docs/LINUX_TEMPLATE.md) | Linux cloud-init golden image + API |
 | [docs/VALIDATED_MATRIX.md](docs/VALIDATED_MATRIX.md) | Lab-tested OS/edition matrix + community asks |
 | [docs/SMOKE_BACKLOG.md](docs/SMOKE_BACKLOG.md) | Lab smoke runner, open checks and recent results |
+| [scripts/get-guestos.sh](scripts/get-guestos.sh) | Copy-paste bootstrap: check Docker/Podman, pull images, start the CLI installer |
+| [scripts/guestos_install.py](scripts/guestos_install.py) | CLI installer: fill `.env`, verify Proxmox and health |
 | [docs/BULK_PROVISIONING.md](docs/BULK_PROVISIONING.md) | Batch provisioning, quotas, caps |
 | [docs/TLS_PRODUCTION.md](docs/TLS_PRODUCTION.md) | Trusted TLS / `PROXMOX_VERIFY_SSL` |
 | [docs/PDM_INTEGRATION.md](docs/PDM_INTEGRATION.md) | Machine API + PDM + lab notes |
@@ -150,6 +158,24 @@ From **PDM** (optional): template → **Customize (GuestOS)** → signed `/launc
 
 ### Docker Compose (recommended)
 
+**Copy-paste bootstrap** (Docker or Podman must already be installed). From a
+checkout:
+
+```bash
+bash scripts/get-guestos.sh
+```
+
+That checks Compose v2, pulls the GHCR images, and starts the CLI installer.
+The same bootstrap can be fetched with:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Stackvolve/proxmox-guestos-customization/v2.13.0-rc.2/scripts/get-guestos.sh | bash -s -- --ref v2.13.0-rc.2
+```
+
+**CLI installer:** `python3 scripts/guestos_install.py` fills `.env`, verifies
+Proxmox login / bridge / storage, and can start Compose. Details:
+[docs/INSTALL.md](docs/INSTALL.md#20-copy-paste-bootstrap-recommended).
+
 **Option A — pull pre-built image from GHCR** (no local build; needs a published release image):
 
 ```bash
@@ -160,7 +186,7 @@ cp .env.example .env
 # Compose HTTPS: GUESTOS_TLS_HOST, BEHIND_REVERSE_PROXY=True; set PRIMARY_BRIDGE to your PVE bridge.
 chmod +x deploy/caddy/gen-selfsigned.sh
 ./deploy/caddy/gen-selfsigned.sh "$GUESTOS_TLS_HOST"   # lab self-signed; use real certs in prod
-export GUESTOS_VERSION=2.12.0   # pin a release; or omit for :latest
+export GUESTOS_VERSION=2.13.0-rc.2   # pin this candidate; omit for stable :latest
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 curl -fsS "https://${GUESTOS_TLS_HOST}/api/version"
@@ -224,7 +250,7 @@ when pulling.
 ```bash
 # Connected machine (force amd64 even on Apple Silicon / ARM builders)
 PLATFORM=linux/amd64
-VER=2.12.0
+VER=2.13.0-rc.2
 docker pull --platform "$PLATFORM" "ghcr.io/stackvolve/proxmox-guestos-customization:${VER}"
 docker pull --platform "$PLATFORM" redis:7-alpine
 # optional if using Compose Caddy:
@@ -255,7 +281,9 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `SECRET_KEY` | **Hard required** — app refuses to start without it (sessions + CSRF). Generate: `python -c 'import secrets; print(secrets.token_hex())'` |
 | `PROXMOX_HOST` | PVE API hostname or IP (no default) |
 | `PROXMOX_USER` | PVE API user, e.g. `guestos@pve` (dedicated least-privilege user preferred) |
-| `PROXMOX_PASSWORD` | Password for that user (GuestOS uses user+password, not PVE API tokens) |
+| `PROXMOX_PASSWORD` | Password for that user. Leave unset when using an API token |
+| `PROXMOX_AUTH` | `password` (default) or `token` |
+| `PROXMOX_TOKEN_ID` / `PROXMOX_TOKEN_SECRET` | API token name and secret when `PROXMOX_AUTH=token` |
 
 ### Strongly recommended for real clones
 
@@ -323,6 +351,7 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `SYSPREP_RESTART_IF_PENDING` | `true` | `probe` mode: if Windows still reports a pending reboot after the readiness wait (template captured mid-servicing), restart the clone once before Sysprep. Fixing the template removes the extra restart. |
 | `SYSPREP_APPX_GUARD` | `true` | Windows 10/11 clones: block Store auto-updates before Sysprep (restored by `setup.ps1` afterwards). If Sysprep still fails with "installed for a user, but not provisioned for all users" (0x80073cf2), remove exactly the apps Sysprep named and run Sysprep once more. Server editions are skipped. |
 | `WINDOWS_AGENT_PIN` | `false` | Not widely tested yet. Windows clones: keep the VirtIO serial interrupt and the guest agent on CPU 0, so that agent replies are not lost with more than two CPUs. Adds one restart to workgroup builds with more than two CPUs ([details and undo](docs/WINDOWS_TEMPLATE.md#guest-agent-on-one-cpu)) |
+| `WINDOWS_CD_ENCRYPT` | `false` | Encrypt the setup CD. The one-time key goes in SMBIOS `sku`, not on the ISO. If the CD fails, the build stops instead of using the agent ([how](docs/INSTALL.md#windows-setup-files-on-a-cd)) |
 
 Proxmox privilege checklist: [docs/INSTALL.md](docs/INSTALL.md#proxmox-privileges).
 

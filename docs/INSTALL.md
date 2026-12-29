@@ -142,8 +142,10 @@ python3 -c 'import secrets; print(secrets.token_hex(32))'  # GUESTOS_LAUNCH_SECR
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))'  # GUESTOS_API_TOKEN
 ```
 
-GuestOS authenticates to PVE with `PROXMOX_USER` + `PROXMOX_PASSWORD` (see
-`.env.example`). Prefer a dedicated least-privilege user over `root@pam`.
+GuestOS authenticates to PVE with `PROXMOX_USER` + `PROXMOX_PASSWORD`, or with
+an API token (`PROXMOX_AUTH=token`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`).
+`PROXMOX_AUTH` decides which one is used when both are set.
+Prefer a dedicated least-privilege user over `root@pam`.
 See **Proxmox privileges** below.
 
 ### Proxmox privileges
@@ -183,7 +185,8 @@ On that path, typically include:
 - `VM.Clone` — clone from template  
 - `VM.Allocate` — create (and delete) VMs  
 - `VM.Config.Options`, `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Network`,
-  `VM.Config.Disk` — name, tags, hardware, NICs, disks  
+  `VM.Config.Disk`, `VM.Config.HWType` — name, tags, hardware, NICs, disks,
+  and SMBIOS `sku` when `WINDOWS_CD_ENCRYPT` is on
 - `VM.PowerMgmt` — start / stop  
 - **Guest agent** (required for Sysprep customize):  
   `VM.GuestAgent.Audit`, `VM.GuestAgent.FileRead`, `VM.GuestAgent.FileWrite`,
@@ -232,7 +235,7 @@ pveum pool add tests --comment "VMs built by GuestOS tests"
 pveum user add guestos-tests@pve --comment "GuestOS, pool tests only"
 pveum passwd guestos-tests@pve
 
-pveum role add GuestOSPool --privs "Pool.Audit VM.Allocate VM.Audit VM.Config.CDROM VM.Config.CPU VM.Config.Cloudinit VM.Config.Disk VM.Config.Memory VM.Config.Network VM.Config.Options VM.PowerMgmt VM.GuestAgent.Audit VM.GuestAgent.Unrestricted"
+pveum role add GuestOSPool --privs "Pool.Audit VM.Allocate VM.Audit VM.Config.CDROM VM.Config.CPU VM.Config.Cloudinit VM.Config.Disk VM.Config.HWType VM.Config.Memory VM.Config.Network VM.Config.Options VM.PowerMgmt VM.GuestAgent.Audit VM.GuestAgent.Unrestricted"
 
 pveum acl modify /pool/tests --users guestos-tests@pve --roles GuestOSPool
 pveum acl modify /vms/9000 --users guestos-tests@pve --roles PVETemplateUser
@@ -274,7 +277,11 @@ for any reason.
 
 The ISO holds the Administrator password (and the domain join password, if any)
 for those minutes. Use a **separate storage** that no other account can read, not
-your normal ISO storage. Run as root on a node, with your GuestOS user:
+your normal ISO storage. `WINDOWS_CD_ENCRYPT=true` puts ciphertext on the ISO
+and the one-time key in the clone's SMBIOS `sku` for those same minutes. Anyone
+who can read the VM config during the build can read that key. Setting `sku`
+needs `VM.Config.HWType`. The guest reads that value from the BIOS SKU string.
+Run as root on a node, with your GuestOS user:
 
 ```bash
 pvesm add dir guestos-cd --path /var/lib/guestos-cd --content iso
@@ -296,6 +303,11 @@ agent the default again and keeps the CD as a choice. Without
 If the CD cannot be used, the build goes on through the guest agent and the job
 log says why. Once Sysprep has started, GuestOS never switches.
 
+With `WINDOWS_CD_ENCRYPT=true` there is no such fallback, because the agent would
+write the same files unencrypted. The job fails with
+`error_code=setup_cd_encrypted` and names the cause. A start that asks for
+`"file_delivery": "agent"` still uses the agent.
+
 #### What you do *not* need
 
 - Full Datacenter Administrator / `root@pam` for normal operation  
@@ -305,6 +317,77 @@ log says why. Once Sysprep has started, GuestOS never switches.
 ---
 
 ## 2. Install GuestOS (required)
+
+### 2.0 Copy-paste bootstrap (recommended)
+
+On a Linux host that already has **Docker Engine + Compose v2** or **Podman
+with Compose v2**, plus `curl` and `python3`, run the bootstrap from a
+checkout:
+
+```bash
+bash scripts/get-guestos.sh --check
+bash scripts/get-guestos.sh
+```
+
+The bootstrap checks that Docker or Podman and Compose v2 are on `PATH`,
+pulls the GHCR images, then starts the interactive CLI installer. It does
+**not** install Docker or Podman for you.
+
+After `scripts/get-guestos.sh` is published on the GitHub branch or tag you
+want, the same script can be fetched without a prior clone:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Stackvolve/proxmox-guestos-customization/<ref>/scripts/get-guestos.sh | bash -s -- --ref <ref>
+```
+
+Replace `<ref>` with a release tag such as `v2.13.0-rc.2`. A 404 means
+that ref does not contain the file yet. Until then, clone or copy the repo
+and run the local script.
+
+Useful flags: `--dir /opt/guestos`, `--ref v2.13.0-rc.2`, `--build` (local
+Dockerfile instead of GHCR), `--skip-pull`. Extra arguments after `--` go to
+`scripts/guestos_install.py`.
+
+### 2.0.1 CLI installer
+
+From the repo root, after the host packages in §1:
+
+```bash
+python3 scripts/guestos_install.py
+```
+
+The installer asks for the Proxmox login (API token or password), checks it at
+once, and asks for the address people will open in the browser. It asks for the
+bridge only if Proxmox has more than one. Everything else gets a default:
+
+- `SECRET_KEY` and `GUESTOS_API_TOKEN` are generated.
+- A self-signed certificate is created if there is none in `deploy/caddy/certs`.
+- GuestOS is started, and the installer waits up to two minutes for
+  `/api/health`.
+
+Use `--advanced` to be asked for every setting: resource pool, Windows setup CD,
+domain profiles, PDM launch secret, Redis password, and TLS checks.
+
+You can run it again at any time. Enter keeps the current value, a new domain
+profile is added to the saved ones, and lines of `.env` that do not change stay
+as they are. The old file is kept as `.env.backup-<date>` (mode `600`); it holds
+passwords, so delete it when you no longer need it. Passwords are not printed.
+
+The bootstrap does not update a checkout with local edits. Put Compose changes
+in `docker-compose.override.yml`: the installer includes that file.
+
+```bash
+# Re-check an existing install
+python3 scripts/guestos_install.py verify
+
+# Non-interactive (password from the environment)
+export GUESTOS_INSTALL_PROXMOX_PASSWORD='…'
+python3 scripts/guestos_install.py --yes --proxmox-host pve.example \
+  --proxmox-user guestos@pve --bridge vmbr0 --tls-host guestos.example \
+  --lab-tls --ghcr --start
+```
+
+The sections below are the same steps by hand.
 
 ### 2.1 Place the code
 
@@ -341,6 +424,7 @@ Minimum production-oriented settings:
 | `WINDOWS_FILE_DELIVERY` | `cd` (default with `WINDOWS_FILES_STORAGE`) or `agent` (default without it). See [Windows setup files on a CD](#windows-setup-files-on-a-cd) |
 | `WINDOWS_FILES_STORAGE` | Recommended for Windows. Proxmox ISO storage for those CDs. Empty (default) turns the option off |
 | `WINDOWS_AGENT_PIN` | Optional, off by default. Keep the guest agent on CPU 0 so replies are not lost with more than two CPUs. See [WINDOWS_TEMPLATE.md](WINDOWS_TEMPLATE.md#guest-agent-on-one-cpu) |
+| `WINDOWS_CD_ENCRYPT` | Optional, off by default. Encrypt the setup CD and put the one-time key in SMBIOS `sku`. See [Windows setup files on a CD](#windows-setup-files-on-a-cd) |
 | `BEHIND_REVERSE_PROXY` | **`True`** (Compose Caddy, or your own TLS proxy) |
 | `GUESTOS_TLS_HOST` | Public DNS name operators type in the browser |
 | `GUESTOS_API_TOKEN` | Long random; shared only with PDM `guestos.cfg` |
@@ -365,7 +449,7 @@ Compose **v2** required (see [Packages / tools](#packages--tools-guestos-host)).
 **Preferred — pull from GHCR** (image published on each `v*` release):
 
 ```bash
-export GUESTOS_VERSION=2.12.0   # pin; both 2.12.0 and v2.12.0 tags exist on GHCR
+export GUESTOS_VERSION=2.13.0-rc.2   # pin this candidate; stable remains 2.12.0 / :latest
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 # Podman: podman compose -f docker-compose.yml -f docker-compose.ghcr.yml …

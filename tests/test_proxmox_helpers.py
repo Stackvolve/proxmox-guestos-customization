@@ -1,4 +1,63 @@
+import pytest
+
 import app.proxmox as pm
+
+
+def test_get_proxmox_api_uses_token_when_configured(app, monkeypatch):
+    seen = {}
+
+    def fake(host, **kwargs):
+        seen['host'] = host
+        seen.update(kwargs)
+        return object()
+
+    monkeypatch.setitem(app.config, 'PROXMOX_HOST', 'pve.lab')
+    monkeypatch.setitem(app.config, 'PROXMOX_USER', 'guestos@pve')
+    monkeypatch.setitem(app.config, 'PROXMOX_PASSWORD', 'unused')
+    monkeypatch.setitem(app.config, 'PROXMOX_TOKEN_ID', 'guestos@pve!api')
+    monkeypatch.setitem(app.config, 'PROXMOX_TOKEN_SECRET', 'token-secret')
+    monkeypatch.setattr(pm, 'ProxmoxAPI', fake)
+    assert pm.get_proxmox_api() is not None
+    assert seen['user'] == 'guestos@pve'
+    assert seen['token_name'] == 'api'
+    assert seen['token_value'] == 'token-secret'
+    assert 'password' not in seen
+
+
+@pytest.mark.parametrize('auth, uses', [('password', 'password'), ('token', 'token_value'), ('', 'token_value')])
+def test_proxmox_auth_decides_when_both_logins_are_there(app, monkeypatch, auth, uses):
+    seen = {}
+    for key, value in {'PROXMOX_HOST': 'pve.lab', 'PROXMOX_USER': 'guestos@pve', 'PROXMOX_PASSWORD': 'pw',
+                       'PROXMOX_TOKEN_ID': 'api', 'PROXMOX_TOKEN_SECRET': 'old', 'PROXMOX_AUTH': auth}.items():
+        monkeypatch.setitem(app.config, key, value)
+    monkeypatch.setattr(pm, 'ProxmoxAPI', lambda _host, **kwargs: seen.update(kwargs) or object())
+    assert pm.get_proxmox_api() is not None
+    assert {'password', 'token_value'} & set(seen) == {uses}
+
+
+def test_token_auth_without_a_token_does_not_use_the_password(app, monkeypatch):
+    for key, value in {'PROXMOX_PASSWORD': 'pw', 'PROXMOX_TOKEN_ID': '', 'PROXMOX_TOKEN_SECRET': '',
+                       'PROXMOX_AUTH': 'token'}.items():
+        monkeypatch.setitem(app.config, key, value)
+    monkeypatch.setattr(pm, 'ProxmoxAPI', lambda *_a, **_k: pytest.fail('connected'))
+    assert pm.get_proxmox_api() is None
+
+
+@pytest.mark.parametrize('text', ['starting', 'done', 'okay', 'copying', 'failed disk full'])
+def test_guest_file_text_is_not_decoded_twice(monkeypatch, text):
+    class Api:
+        def __getattr__(self, _name):
+            return self
+
+        def __call__(self, *_a, **_k):
+            return self
+
+        def get(self, **_kwargs):
+            return {'content': text}
+
+    monkeypatch.setattr(pm, 'get_proxmox_api', Api)
+    monkeypatch.setattr(pm, '_get_vm_node', lambda _vmid: 'n1')
+    assert pm.read_guest_file(155, r'C:\x.state') == text
 
 
 # --- _update_vm_tags ---

@@ -65,19 +65,38 @@ def get_proxmox_api():
             host = override.get('host')
             user = override.get('user')
             password = override.get('password')
+            token_id = override.get('token_id') or override.get('token_name') or ''
+            token_secret = override.get('token_secret') or override.get('token_value') or ''
             verify_ssl = override.get('verify_ssl', False)
         else:
             host = app.config['PROXMOX_HOST']
             user = app.config['PROXMOX_USER']
             password = app.config['PROXMOX_PASSWORD']
+            token_id = app.config.get('PROXMOX_TOKEN_ID') or ''
+            token_secret = app.config.get('PROXMOX_TOKEN_SECRET') or ''
+            auth = app.config.get('PROXMOX_AUTH') or ''
+            if auth == 'password':
+                token_id = token_secret = ''
+            elif auth == 'token' and not (token_id and token_secret):
+                logging.error('PROXMOX_AUTH=token needs PROXMOX_TOKEN_ID and PROXMOX_TOKEN_SECRET')
+                return None
             verify_ssl = app.config.get('PROXMOX_VERIFY_SSL', False)
-        proxmox = ProxmoxAPI(
-            host,
-            user=user,
-            password=password,
-            verify_ssl=verify_ssl,
-            timeout=300
-        )
+        kwargs = {
+            'user': user,
+            'verify_ssl': verify_ssl,
+            'timeout': 300,
+        }
+        token_id = str(token_id or '').strip()
+        token_secret = str(token_secret or '')
+        if token_id and token_secret:
+            if '!' in token_id:
+                token_user, token_id = token_id.split('!', 1)
+                kwargs['user'] = token_user.strip() or user
+            kwargs['token_name'] = token_id
+            kwargs['token_value'] = token_secret
+        else:
+            kwargs['password'] = password
+        proxmox = ProxmoxAPI(host, **kwargs)
         return proxmox
     except Exception as e:
         # The exception text can hold the host and user name.
@@ -1757,16 +1776,9 @@ def read_guest_file_result(vmid, path):
         return None, False
     if isinstance(content, bytes):
         return content.decode('utf-8', errors='replace'), False
-    text = str(content)
-    try:
-        decoded = base64.b64decode(text, validate=True)
-        # PVE returns canonical base64. Plain guest text such as "starting"
-        # can also decode, so keep it unless re-encoding matches.
-        if decoded and base64.b64encode(decoded).decode('ascii') == text.strip():
-            return decoded.decode('utf-8', errors='replace'), False
-    except Exception:  # noqa: BLE001
-        pass
-    return text, False
+    # Proxmox has already decoded the agent's base64. Decoding once more would turn
+    # plain words such as "starting" or "done" into garbage.
+    return str(content), False
 
 
 def _ensure_guest_parent_dir(vmid, file_path):

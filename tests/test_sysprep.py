@@ -372,6 +372,25 @@ def test_setup_ps1_resets_recycle_bin_on_data_volumes():
     assert 'function Reset-GuestOsRecycleBin' in ps1
     assert "Remove-Item -LiteralPath $path -Recurse -Force" in ps1
     assert 'Reset-GuestOsRecycleBin -Letter $Letter' in ps1
+    assert 'function Test-GuestOsRecycleBinCorrupted' in ps1
+    assert 'Repair-GuestOsSystemRecycleBinIfCorrupt' in ps1
+    assert "C: Recycle Bin is corrupted; resetting." in ps1
+
+
+def test_setup_ps1_repairs_corrupt_c_recycle_bin_without_disk_plan():
+    data = _base_data()
+    data['manage_disks'] = False
+    with flask_app.app_context():
+        _validate_sysprep_network(data)
+        _xml, ps1, _cmd = _render_sysprep_files(data)
+    if isinstance(ps1, bytes):
+        ps1 = ps1.decode()
+    assert 'function Get-GuestOsMachineSid' in ps1
+    assert 'function Test-GuestOsRecycleBinCorrupted' in ps1
+    assert 'function Repair-GuestOsSystemRecycleBinIfCorrupt' in ps1
+    assert "Repair-GuestOsSystemRecycleBinIfCorrupt" in ps1
+    assert "name -notlike ($machineSid + '-*')" in ps1
+    assert ps1.count('Repair-GuestOsSystemRecycleBinIfCorrupt') >= 3
 
 
 def test_setup_complete_defers_to_scheduled_task():

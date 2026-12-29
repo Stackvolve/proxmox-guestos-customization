@@ -150,6 +150,7 @@
     <div class="d-grid gap-2 mt-4">
         <button type="submit" class="btn btn-primary" id="submit-btn">Clone + cloud-init customize</button>
         <a href="{{ url_for('index') }}" class="btn btn-outline-secondary">Back</a>
+        <p class="busy-note field-hint text-center mb-0" role="status"></p>
     </div>
 </form>
 
@@ -197,6 +198,7 @@
     function showError(msg) {
         alertEl.hidden = false;
         alertEl.textContent = msg || 'Request failed.';
+        alertEl.scrollIntoView({ block: 'center' });
     }
 
     function mapExtraNic(raw) {
@@ -222,8 +224,8 @@
 
     form.addEventListener('submit', async function (ev) {
         ev.preventDefault();
+        if (form.getAttribute('aria-busy') === 'true') return;
         alertEl.hidden = true;
-        submitBtn.disabled = true;
         const ramGb = parseInt(document.getElementById('ram_gb').value, 10) || 4;
         const enableIpv6 = document.getElementById('enable_ipv6').checked;
         const primary = {
@@ -287,26 +289,30 @@
         const remote = document.getElementById('remote_id');
         if (remote && remote.value) body.remote_id = remote.value;
 
-        try {
-            const resp = await fetch('{{ url_for("start_linux_cloudinit_workflow") }}', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': '{{ csrf_token() }}',
-                },
-                body: JSON.stringify(body),
-            });
+        const note = 'Checking the template and the limits. This can take a while. The job page opens by itself.';
+        await GuestOSForms.runBusy(form, submitBtn, note, async function () {
+            let resp;
+            try {
+                resp = await fetch('{{ url_for("start_linux_cloudinit_workflow") }}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': '{{ csrf_token() }}',
+                    },
+                    body: JSON.stringify(body),
+                });
+            } catch (e) {
+                showError(GuestOSForms.CONNECTION_FAILED);
+                return false;
+            }
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) {
                 showError(data.error || ('HTTP ' + resp.status));
-                submitBtn.disabled = false;
-                return;
+                return false;
             }
             window.location = '{{ url_for("workflow", task_id="") }}' + encodeURIComponent(data.task_id);
-        } catch (e) {
-            showError(String(e));
-            submitBtn.disabled = false;
-        }
+            return true;
+        });
     });
 })();
 </script>

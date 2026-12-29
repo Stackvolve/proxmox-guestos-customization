@@ -180,9 +180,10 @@ def test_cd_holds_the_files_and_a_script_that_checks_them(app, pve, cd):
     assert label == f'GUESTOS_{cd.token}'
     assert files['FILE1.BIN'] == answer_file and files['SETUP.BIN'] == setup
     script = files['RUN.PS1'].decode('utf-8-sig')
-    assert (f"Write-Checked (Read-Checked 'FILE1.BIN' {len(answer_file)}) "
-            r"'C:\Windows\System32\Sysprep\unattended.xml'") in script
-    assert f"(Read-Checked 'SETUP.BIN' {len(setup)})" in script
+    assert f"$raw = Read-Checked 'FILE1.BIN' {len(answer_file)}" in script
+    assert r"Write-Checked $raw 'C:\Windows\System32\Sysprep\unattended.xml'" in script
+    assert f"$setupBytes = Read-Checked 'SETUP.BIN' {len(setup)}" in script
+    assert 'Unprotect-CdBytes' not in script
     assert PASSWORD not in script and '{{' not in script
     # A read-only file of the template must not stop the build.
     assert script.index("SetAttributes($path, 'Normal')") < script.index('WriteAllBytes($path')
@@ -385,3 +386,79 @@ def test_both_ways_deliver_the_same_files(app, pve, cd, monkeypatch):
     assert written.pop(r'C:\Windows\Temp\GuestOS-setup.staged.ps1') == b'setup'
     assert on_cd.pop('setup') == on_cd.pop(r'C:\GuestOS\setup.ps1') == b'setup'
     assert on_cd == written and len(on_cd) == 7
+
+
+def test_encrypted_cd_hides_the_password_and_arms_sku(app, pve, monkeypatch):
+    monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
+    answer_file = f'<xml>{PASSWORD}</xml>'.encode()
+    with app.app_context():
+        cd = SetupCd('guestos-cd', print)
+        cd.prepare(VMID)
+        cd.arm_key()
+        cd.insert([(r'C:\Windows\System32\Sysprep\unattended.xml', answer_file)], b'setup-secret')
+    assert 'sku=' in pve.config['smbios1']
+    volid = f'guestos-cd:iso/guestos-{VMID}-{cd.token}.iso'
+    _label, files = _read(pve.isos[volid]['raw'])
+    assert PASSWORD.encode() not in files['FILE1.BIN']
+    assert b'setup-secret' not in files['SETUP.BIN']
+    script = files['RUN.PS1'].decode('utf-8-sig')
+    assert 'SystemSKU' in script
+    assert 'Win32_ComputerSystemProduct' in script
+    assert 'Unprotect-CdBytes' in script
+    from app.setup_cd_crypto import decrypt
+    assert decrypt(cd.key, files['FILE1.BIN']) == answer_file
+    assert decrypt(cd.key, files['SETUP.BIN']) == b'setup-secret'
+    cd.remove()
+    assert 'sku=' not in (pve.config.get('smbios1') or '')
+
+
+def test_plaintext_cd_does_not_touch_smbios(app, pve, cd):
+    with app.app_context():
+        cd.arm_key()
+        cd.insert([(r'C:\Windows\System32\Sysprep\unattended.xml', b'<xml/>')], b'setup')
+    assert 'smbios1' not in pve.config
+    volid = f'guestos-cd:iso/guestos-{VMID}-{cd.token}.iso'
+    _label, files = _read(pve.isos[volid]['raw'])
+    assert files['FILE1.BIN'] == b'<xml/>'
+
+
+def test_encrypted_cd_is_started_through_the_agent_at_once(app, pve, monkeypatch):
+    monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
+    sent = _guest(monkeypatch, ['state sysprep'])
+    began = pve.clock[0]
+    with app.app_context():
+        cd = SetupCd('guestos-cd', print)
+        cd.prepare(VMID)
+        cd.run(lambda _msg: None)
+    assert len(sent) == 1 and pve.clock[0] == began
+
+
+@pytest.mark.parametrize('break_it', ['prepare', 'key', 'upload', 'guest'])
+def test_an_encrypted_build_stops_when_its_cd_fails(app, pve, monkeypatch, break_it):
+    monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
+    _guest(monkeypatch, ['state failed SMBIOS SKU is empty; the setup CD key is missing'])
+    if break_it in ('key', 'upload'):
+        pve.fail['config' if break_it == 'key' else 'upload'] = ResourceException(403, 'Forbidden', '')
+    calls, status, log = _build(
+        app, monkeypatch, storage='' if break_it == 'prepare' else 'guestos-cd', file_delivery='cd')
+    assert status == 'FAILURE'
+    assert calls['write_files'] == 0 and calls['sysprep_cmd'] == 0
+    assert 'encrypted setup CD could not be used' in log and PASSWORD not in log
+    assert pve.isos == {} and 'sku=' not in (pve.config.get('smbios1') or '')
+
+
+def test_an_encrypted_server_still_takes_the_agent_when_asked(app, pve, monkeypatch):
+    monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
+    calls, status, _log = _build(app, monkeypatch, file_delivery='agent')
+    assert status == 'SUCCESS' and calls['write_files'] == 1
+
+
+def test_a_missing_key_is_reported_to_guestos(app, pve, monkeypatch):
+    monkeypatch.setitem(app.config, 'WINDOWS_CD_ENCRYPT', True)
+    with app.app_context():
+        cd = SetupCd('guestos-cd', print)
+        cd.prepare(VMID)
+        cd.insert([('C:\\a', b'a')], b'b')
+    script = _read(pve.isos[cd.volume]['raw'])[1]['RUN.PS1'].decode('utf-8-sig')
+    # Inside the try block, whose catch writes the "failed" state.
+    assert script.index("Set-State 'copying'") < script.index('$key = Get-CdKey') < script.index("Set-State ('failed '")
