@@ -272,6 +272,26 @@ def test_sysprep_workflow_waits_for_the_agent_pin_restart(app, monkeypatch, pin)
     assert calls['expect_setup_reboot'] is pin
 
 
+@pytest.mark.parametrize('setting', [True, False])
+def test_sysprep_workflow_skips_the_windows_first_start(app, monkeypatch, setting):
+    import app.celery_app as ca
+
+    monkeypatch.setitem(app.config, 'WINDOWS_SKIP_OOBE', setting)
+    monkeypatch.setattr('app.sysprep_render._read_guest_windows_edition',
+                        lambda _vmid: ('Enterprise', 'Microsoft Windows 11 Enterprise', 26200))
+    _patch_workflow_side_effects(monkeypatch)
+    answer_files = []
+    monkeypatch.setattr(ca, '_write_sysprep_files', lambda _vmid, xml, *_a, **_k: answer_files.append(xml))
+    task_id = str(uuid.uuid4())
+    with app.app_context():
+        db.session.add(Task(id=task_id, name='Sysprep Workflow', description='smoke'))
+        db.session.commit()
+        sysprep_workflow_task.run(task_id, _workflow_data())
+        log = db.session.get(Task, task_id).event_log or ''
+    assert [b'<SkipMachineOOBE>true' in xml for xml in answer_files] == [setting]
+    assert ('first start (OOBE) will be skipped' in log) is setting
+
+
 def test_sysprep_workflow_rejects_manage_disks_on_non_server(app, monkeypatch):
     _patch_workflow_side_effects(monkeypatch, clone_vmid=9057)
     import app.celery_app as ca

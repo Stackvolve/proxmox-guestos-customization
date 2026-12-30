@@ -343,6 +343,37 @@ def _emit_join_diag(vmid, progress):
             progress(f'join-diag: {text}')
 
 
+def _first_start_state(vmid):
+    """Whether Windows finished its own first start (OOBE): ``(done, detail)``.
+
+    ``done`` is None when the guest did not say. setup.ps1 can end well while the
+    console still shows a first-start page, so its marker alone is not enough.
+    """
+    cmd = (
+        'cmd.exe /c "'
+        r'reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State /v ImageState & '
+        r'reg query HKLM\SYSTEM\Setup & exit /b 0"'
+    )
+    try:
+        out = run_command_in_guest(vmid, cmd, retries=3) or ''
+    except Exception as e:  # noqa: BLE001
+        app.logger.info(f"VM {vmid} first-start state read failed: {e}")
+        return None, None
+    values = {}
+    for line in out.splitlines():
+        words = line.split()
+        if len(words) == 3 and words[1] in ('REG_SZ', 'REG_DWORD'):
+            values[words[0]] = words[2]
+    image = values.get('ImageState')
+    if not image:
+        return None, None
+    busy = [
+        name for name in ('OOBEInProgress', 'SystemSetupInProgress')
+        if values.get(name, '0x0') != '0x0'
+    ]
+    return image == 'IMAGE_STATE_COMPLETE' and not busy, ', '.join([f'ImageState={image}', *busy])
+
+
 def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
                            expected_domain=None, expected_ipv6=None,
                            timeout=None, on_progress=None,
@@ -352,8 +383,9 @@ def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
 
     Returns ``(summary, ok)``. ``ok`` is False when setup.ps1 never completed
     (``setup.done`` missing / ``setup.failed`` present), a required static IP
-    never appears, the hostname does not match, or an expected domain join is
-    not observed. When ``expected_ipv6`` is set, that address must also appear.
+    never appears, the hostname does not match, an expected domain join is not
+    observed, or Windows has not finished its own first start (OOBE). When
+    ``expected_ipv6`` is set, that address must also appear.
 
     ``expect_setup_reboot`` extends the wait when setup.ps1 will reboot for
     pagefile, domain join or agent pin (``pending_reboot`` → ``done``).
@@ -415,7 +447,11 @@ def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
     if setup_state == 'pending_reboot':
         return "setup.ps1 pending reboot never reached setup.done", False
     if setup_state != 'done':
-        return "setup.ps1 did not complete (setup.done missing)", False
+        summary = "setup.ps1 did not complete (setup.done missing)"
+        first_start, state = _first_start_state(vmid)
+        if first_start is False:
+            summary += f"; Windows did not finish its first start ({state}), see the VM console"
+        return summary, False
 
     join_failed_soft = bool(
         expected_domain and _is_domain_join_failed_marker(setup_detail)
@@ -635,7 +671,19 @@ def _verify_sysprep_result(vmid, expected_hostname, expected_ip=None,
             )
             domain_ok = False
 
-    ok = hostname_ok and ip_ok and ipv6_ok and domain_ok
+    first_start, state = _first_start_state(vmid)
+    for _ in range(3):
+        if first_start is not False:
+            break
+        _progress(f"Waiting for Windows to finish its first start ({state})...")
+        time.sleep(poll)
+        first_start, state = _first_start_state(vmid)
+    if first_start is False:
+        parts.append(f"Windows did not finish its first start ({state}), see the VM console")
+    else:
+        parts.append("first start complete" if first_start else "first start not readable")
+
+    ok = hostname_ok and ip_ok and ipv6_ok and domain_ok and first_start is not False
     if observed is not None and found_ip:
         observed['ip'] = found_ip
     return "; ".join(parts), ok

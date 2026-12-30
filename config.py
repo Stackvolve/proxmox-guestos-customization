@@ -233,6 +233,13 @@ WINDOWS_AGENT_PIN = _env_bool('WINDOWS_AGENT_PIN', False)
 # guest agent would write the same files unencrypted.
 WINDOWS_CD_ENCRYPT = _env_bool('WINDOWS_CD_ENCRYPT', False)
 
+# Windows 10/11 clones: skip Windows' own first-start app (OOBE) instead of only
+# answering its pages in advance. That app can crash and leave the VM at "Why did my
+# PC restart?". Microsoft advises against the answer-file setting behind this and may
+# drop it, so GuestOS checks after every build that the first start is complete.
+# Off by default until it has been tested on more Windows versions. Not for Server.
+WINDOWS_SKIP_OOBE = _env_bool('WINDOWS_SKIP_OOBE', False)
+
 # Lab/smoke only: honor request fast_waits=true. Off by default in production.
 ALLOW_FAST_WAITS = _env_bool('ALLOW_FAST_WAITS', False)
 

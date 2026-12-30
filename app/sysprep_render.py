@@ -310,6 +310,32 @@ def _ensure_server_product_key(data, vmid):
         )
 
 
+def _decide_skip_oobe(data, vmid):
+    """Set ``data['skip_oobe']``: WINDOWS_SKIP_OOBE is on and the guest is Windows 10/11.
+
+    The server setting decides, not a request field. The guest is asked what it is;
+    the template's name and tags count only when it does not answer.
+    """
+    from app.proxmox import _template_name_tags, describe_windows_family
+
+    data['skip_oobe'] = False
+    if not current_app.config.get('WINDOWS_SKIP_OOBE'):
+        return False
+    edition_id = caption = ''
+    try:
+        edition_id, caption, _build = _read_guest_windows_edition(vmid)
+    except Exception as e:  # noqa: BLE001
+        current_app.logger.warning('Could not read Windows edition from VM %s: %s', vmid, e)
+    if edition_id or caption:
+        data['skip_oobe'] = 'server' not in f'{edition_id} {caption}'.lower()
+    else:
+        family, source = describe_windows_family(
+            *_template_name_tags(data.get('template_vmid') or vmid))
+        # Not by ostype: Proxmox uses "win11" for Server 2022/2025 as well.
+        data['skip_oobe'] = family == 'win11' and source in ('tag', 'name')
+    return data['skip_oobe']
+
+
 def _render_sysprep_files(data):
     """Render the three guest files from the (already validated) ``data``.
 
@@ -318,6 +344,7 @@ def _render_sysprep_files(data):
     """
     # Template defaults — ``_ensure_server_product_key`` sets this for live jobs.
     data.setdefault('windows_evaluation', False)
+    data.setdefault('skip_oobe', False)
     unattended_xml = render_template('sysprep/unattended.xml', **data).encode('utf-8')
     # The ODJ blob carries the machine account password; drop it after the
     # unattend render so Celery/task payloads do not keep a second copy.

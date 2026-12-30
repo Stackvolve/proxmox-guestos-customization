@@ -425,6 +425,7 @@ Minimum production-oriented settings:
 | `WINDOWS_FILES_STORAGE` | Recommended for Windows. Proxmox ISO storage for those CDs. Empty (default) turns the option off |
 | `WINDOWS_AGENT_PIN` | Optional, off by default. Keep the guest agent on CPU 0 so replies are not lost with more than two CPUs. See [WINDOWS_TEMPLATE.md](WINDOWS_TEMPLATE.md#guest-agent-on-one-cpu) |
 | `WINDOWS_CD_ENCRYPT` | Optional, off by default. Encrypt the setup CD and put the one-time key in SMBIOS `sku`. See [Windows setup files on a CD](#windows-setup-files-on-a-cd) |
+| `WINDOWS_SKIP_OOBE` | Optional, off by default. Skip Windows' own first start on Windows 10/11 clones. See [WINDOWS_TEMPLATE.md](WINDOWS_TEMPLATE.md#windows-1011-first-start) |
 | `BEHIND_REVERSE_PROXY` | **`True`** (Compose Caddy, or your own TLS proxy) |
 | `GUESTOS_TLS_HOST` | Public DNS name operators type in the browser |
 | `GUESTOS_API_TOKEN` | Long random; shared only with PDM `guestos.cfg` |

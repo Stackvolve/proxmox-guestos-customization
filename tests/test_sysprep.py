@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -20,7 +21,7 @@ from app.celery_app import (
     _prepare_domain_join,
     _render_sysprep_files,
 )
-from app.sysprep_render import _specialize_cmd_bytes
+from app.sysprep_render import _decide_skip_oobe, _specialize_cmd_bytes
 from app.validators import ValidationError
 
 
@@ -703,6 +704,91 @@ Write-Host "looks=$($script:look)"
     done = subprocess.run(['pwsh', '-NoProfile', '-File', str(script)], capture_output=True, text=True, timeout=60, check=True)
     lines = done.stdout.strip().splitlines()
     assert last in lines[-2] and lines[-1] == f'looks={looks}'
+
+
+@pytest.mark.skipif(not shutil.which('pwsh'), reason='needs PowerShell (the CI runners have it)')
+@pytest.mark.parametrize('done_after, recovery, last', [
+    (0, 0, 'OOBE complete'),
+    (3, 0, 'OOBE complete'),
+    (3, 1, 'OOBE complete'),  # Windows recovered by itself
+    (99, 0, 'FAILED: Windows did not finish its first start (OOBE) within 900s: ImageState=IMAGE_STATE_UNDEPLOYABLE'),
+    (99, 1, 'FAILED: Windows did not finish its first start (OOBE) within 300s: '
+            'ImageState=IMAGE_STATE_UNDEPLOYABLE, recovery page "Why did my PC restart?"'),
+])
+def test_unfinished_first_start_fails_the_setup_in_powershell(tmp_path, done_after, recovery, last):
+    ps1 = (Path(__file__).parents[1] / 'app/templates/sysprep/setup.ps1').read_text(encoding='utf-8')
+    functions = ps1[ps1.index('function Test-GuestOsOobeComplete'):ps1.index('function Close-GuestOsUserSessions')]
+    # A clock that every wait moves on by a minute.
+    functions = functions.replace('[System.Diagnostics.Stopwatch]::StartNew()', '$script:clock')
+    script = tmp_path / 'wait.ps1'
+    script.write_text(functions + r"""
+$script:clock = [pscustomobject]@{ Elapsed = [pscustomobject]@{ TotalSeconds = 0 } }
+$script:waits = 0
+function Get-ItemProperty($Path, $ErrorAction) {
+    $done = $script:waits -ge %d
+    [pscustomobject]@{
+        ImageState = $(if ($done) { 'IMAGE_STATE_COMPLETE' } else { 'IMAGE_STATE_UNDEPLOYABLE' })
+        OOBEInProgress = [int](-not $done); SystemSetupInProgress = 0; RecoveryOOBEEnabled = %d
+    }
+}
+function Start-Sleep { $script:waits++; $script:clock.Elapsed.TotalSeconds += 60 }
+try { Wait-GuestOsOobeComplete } catch { Write-Output "FAILED: $($_.Exception.Message)" }
+""" % (done_after, recovery), encoding='utf-8')
+    done = subprocess.run(['pwsh', '-NoProfile', '-File', str(script)], capture_output=True, text=True, timeout=60, check=True)
+    assert last in done.stdout.strip().splitlines()[-1]
+
+
+def test_setup_ps1_does_not_go_on_with_an_unfinished_first_start():
+    ps1 = _setup_ps1()
+    wait = ps1.split('function Wait-GuestOsOobeComplete', 1)[1].split('\nfunction ', 1)[0]
+    assert 'throw "Windows did not finish its first start' in wait and 'continuing anyway' not in wait
+    # Inside the main try block, whose catch marks the setup failed.
+    assert ps1.index('\ntry {\n\n') < ps1.index('\nWait-GuestOsOobeComplete\n') < ps1.index('-Status failed -Detail')
+
+
+# --- Skip Windows' own first start (WINDOWS_SKIP_OOBE) -------------------------
+
+def _oobe(data):
+    with flask_app.app_context():
+        xml = _render_sysprep_files(data)[0]
+    ns = {'u': 'urn:schemas-microsoft-com:unattend'}
+    return {e.tag.split('}')[1]: e.text for e in ElementTree.fromstring(xml).find('.//u:OOBE', ns)}
+
+
+def test_unattend_skips_oobe_only_when_asked():
+    usual = _oobe(_base_data())
+    assert not [name for name in usual if name.startswith('Skip')]
+    # Everything else stays: without the pages answered, a Windows that ignores the
+    # setting would stop and ask.
+    assert _oobe({**_base_data(), 'skip_oobe': True}) == {
+        **usual, 'SkipMachineOOBE': 'true', 'SkipUserOOBE': 'true'}
+
+
+@pytest.mark.parametrize('setting, edition, template, skip', [
+    (False, ('Enterprise', 'Microsoft Windows 11 Enterprise', 26200), ('win11', '', 'win11'), False),
+    (True, ('Enterprise', 'Microsoft Windows 11 Enterprise', 26200), ('any', '', 'win11'), True),
+    (True, ('Professional', 'Microsoft Windows 10 Pro', 19045), ('any', '', 'win10'), True),
+    # The guest knows better than a wrong template name.
+    (True, ('ServerStandard', 'Microsoft Windows Server 2022 Standard', 20348), ('win11', '', 'win11'), False),
+    (True, ('ServerStandardEval', '', 0), ('any', '', 'win11'), False),
+    # No answer from the guest: the template's name or tag, never its ostype.
+    (True, None, ('Win11-templ2', '', 'win11'), True),
+    (True, None, ('any', 'windows11', 'win10'), True),
+    (True, None, ('any', '', 'win11'), False),
+    (True, ('', '', 0), ('any', 'windowsserver2025', 'win11'), False),
+])
+def test_oobe_is_skipped_on_windows_10_and_11_only(monkeypatch, setting, edition, template, skip):
+    def read(_vmid):
+        if edition is None:
+            raise RuntimeError('agent gone')
+        return edition
+    monkeypatch.setitem(flask_app.config, 'WINDOWS_SKIP_OOBE', setting)
+    monkeypatch.setattr('app.sysprep_render._read_guest_windows_edition', read)
+    monkeypatch.setattr('app.proxmox._template_name_tags', lambda _vmid: template)
+    data = {'template_vmid': 121, 'skip_oobe': 'true'}  # a request field does not win
+    with flask_app.app_context():
+        assert _decide_skip_oobe(data, 116) is skip
+    assert data['skip_oobe'] is skip
 
 
 def test_setup_ps1_workgroup_also_waits_for_oobe():

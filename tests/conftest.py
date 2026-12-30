@@ -14,7 +14,7 @@ dotenv.load_dotenv = lambda *args, **kwargs: False
 os.environ.setdefault('SECRET_KEY', 'test-secret-key')
 # Empty, so that a developer's .env does not change the defaults under test.
 for _name in ('WINDOWS_FILES_STORAGE', 'WINDOWS_FILE_DELIVERY', 'WINDOWS_AGENT_PIN',
-              'WINDOWS_CD_ENCRYPT'):
+              'WINDOWS_CD_ENCRYPT', 'WINDOWS_SKIP_OOBE'):
     os.environ[_name] = ''
 _db_fd, _db_path = tempfile.mkstemp(suffix='.db')
 os.environ.setdefault('DATABASE_URL', f'sqlite:///{_db_path}')

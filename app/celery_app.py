@@ -44,6 +44,7 @@ from app.sysprep_render import (
     _validate_sysprep_network,
     _prepare_domain_join,
     _render_sysprep_files,
+    _decide_skip_oobe,
     _delete_old_markers,
     _start_sysprep_from_cd,
     _write_sysprep_files,
@@ -517,6 +518,9 @@ def sysprep_workflow_task(self, task_id, data):
                         record_domain_join_method(join_task, data.get('domain_join_method'))
                         db.session.commit()
                 _ensure_server_product_key(data, new_vmid)
+                if _decide_skip_oobe(data, new_vmid):
+                    update_task_progress(
+                        task_id, 81, "Windows first start (OOBE) will be skipped.")
                 # Re-render after MAC attach + optional Server GVLK injection.
                 unattended_xml, setup_ps1, setup_complete = _render_sysprep_files(data)
                 _delete_old_markers(new_vmid)
