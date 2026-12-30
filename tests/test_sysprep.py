@@ -8,6 +8,9 @@ PowerShell script.
 import base64
 import json
 import re
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -664,6 +667,42 @@ def test_setup_ps1_waits_for_oobe_before_accounts_and_join():
     assert ps1.index('Close-GuestOsUserSessions -Names') < ps1.index('Remove-LocalUser -Name')
     assert wait_call < ps1.index('Add-Computer -DomainName')
     assert "cmd.exe /c 'quser 2>nul'" in ps1
+
+
+
+@pytest.mark.skipif(not shutil.which('pwsh'), reason='needs PowerShell (the CI runners have it)')
+@pytest.mark.parametrize('steps, last, looks', [
+    # Each step is one look: the session users, and whether a restart was requested.
+    ('none:0', 'OOBE session ended', 1),  # Windows Server
+    ('defaultuser0:0 none:0 none:0', 'OOBE session ended', 3),
+    # OOBE closes its session to restart Windows: wait until the restart ends the script.
+    ('defaultuser0:0 none:1 none:1 none:1 killed:1', 'waiting for the restart by Windows', 5),
+    ('defaultuser0:0 none:0 none:1 killed:1', 'waiting for the restart by Windows', 4),
+])
+def test_wait_for_the_oobe_session_in_powershell(tmp_path, steps, last, looks):
+    ps1 = (Path(__file__).parents[1] / 'app/templates/sysprep/setup.ps1').read_text(encoding='utf-8')
+    functions = ps1[ps1.index('function Test-GuestOsRestartStarted'):ps1.index('# Called bare: Write-Output inside them')]
+    script = tmp_path / 'wait.ps1'
+    script.write_text(functions + r"""
+$steps = '%s' -split ' '
+$script:look = 0
+function Get-GuestOsSessionUsers {
+    $script:user, $script:asked = $steps[$script:look] -split ':'
+    $script:look++
+    if ($script:user -eq 'killed') { Write-Host "looks=$($script:look)"; exit 0 }
+    if ($script:user -ne 'none') { $script:user }
+}
+function Get-WinEvent($FilterHashtable, $MaxEvents, $ErrorAction) {
+    if ($FilterHashtable.Id -eq 6005) { return [pscustomobject]@{ RecordId = 50 } }
+    [pscustomobject]@{ RecordId = $(if ($script:asked -eq '1') { 51 } else { 49 }) }
+}
+function Start-Sleep {}
+Wait-GuestOsOobeSessionEnd
+Write-Host "looks=$($script:look)"
+""" % steps, encoding='utf-8')
+    done = subprocess.run(['pwsh', '-NoProfile', '-File', str(script)], capture_output=True, text=True, timeout=60, check=True)
+    lines = done.stdout.strip().splitlines()
+    assert last in lines[-2] and lines[-1] == f'looks={looks}'
 
 
 def test_setup_ps1_workgroup_also_waits_for_oobe():

@@ -831,25 +831,52 @@ function Get-GuestOsSessionUsers {
         (($_.Trim() -replace '^>', '') -split '\s+')[0]
     } | Where-Object { $_ })
 }
+function Test-GuestOsRestartStarted {
+    # True when a restart was requested since Windows started: event 1074 is
+    # written before the sessions are closed, 6005 at every start. Compare record
+    # numbers, not times: the guest clock is often corrected during OOBE.
+    try {
+        $ask = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'User32'; Id = 1074 } -MaxEvents 1 -ErrorAction Stop
+        $start = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'EventLog'; Id = 6005 } -MaxEvents 1 -ErrorAction Stop
+        return $ask.RecordId -gt $start.RecordId
+    } catch {
+        return $false  # no such event
+    }
+}
 function Wait-GuestOsOobeSessionEnd([int]$TimeoutSeconds = 600) {
     # ImageState reads COMPLETE while Windows is still showing OOBE pages in its
     # own defaultuserN session. Signing that session out makes Windows start it
     # again and finish the rest at the first real sign-in (which then logs the
     # user out). Wait for it to end by itself; sign out only after the timeout.
+    # The session also ends when OOBE restarts Windows and continues after that.
+    # Changing anything then (LaunchUserOOBE=0) turned the continued session into
+    # an ordinary desktop of defaultuserN that never ended. So change nothing while
+    # a restart is on its way: it ends this script, and the next start runs it again.
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $n = 0
+    $seen = $false
+    $told = ''
     while ($true) {
         $oobe = @(Get-GuestOsSessionUsers | Where-Object { $_ -match '^defaultuser\d+$' })
-        if ($oobe.Count -eq 0) {
-            Write-Output "setup.ps1: OOBE session ended (waited $([int]$sw.Elapsed.TotalSeconds)s)."
-            return
+        $restart = Test-GuestOsRestartStarted
+        if ($oobe.Count -eq 0 -and -not $restart) {
+            if (-not $seen) {
+                Write-Output "setup.ps1: OOBE session ended (waited $([int]$sw.Elapsed.TotalSeconds)s)."
+                return
+            }
+            $seen = $false  # look once more: the restart may be requested only now
+            Start-Sleep -Seconds 10
+            continue
         }
+        if ($oobe.Count -gt 0) { $seen = $true }
+        $what = if ($restart) { 'the restart by Windows' } else { "the OOBE session ($($oobe -join ', ')) to end" }
         if ($sw.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-            Write-Output "setup.ps1: OOBE session ($($oobe -join ', ')) still open after ${TimeoutSeconds}s; signing it out."
+            Write-Output "setup.ps1: still waiting for $what after ${TimeoutSeconds}s; continuing anyway."
             return
         }
-        if (($n % 6) -eq 0) {
-            Write-Output "setup.ps1: waiting for the OOBE session ($($oobe -join ', ')) to end ($([int]$sw.Elapsed.TotalSeconds)s)..."
+        if (($n % 6) -eq 0 -or $what -ne $told) {
+            $told = $what
+            Write-Output "setup.ps1: waiting for $what ($([int]$sw.Elapsed.TotalSeconds)s)..."
         }
         $n++
         Start-Sleep -Seconds 10
