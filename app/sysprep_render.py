@@ -314,7 +314,8 @@ def _decide_skip_oobe(data, vmid):
     """Set ``data['skip_oobe']``: WINDOWS_SKIP_OOBE is on and the guest is Windows 10/11.
 
     The server setting decides, not a request field. The guest is asked what it is;
-    the template's name and tags count only when it does not answer.
+    the template's name and tags count only when it does not answer. If neither can
+    be read, Windows runs its first start as usual: that is no reason to fail a build.
     """
     from app.proxmox import _template_name_tags, describe_windows_family
 
@@ -329,8 +330,12 @@ def _decide_skip_oobe(data, vmid):
     if edition_id or caption:
         data['skip_oobe'] = 'server' not in f'{edition_id} {caption}'.lower()
     else:
-        family, source = describe_windows_family(
-            *_template_name_tags(data.get('template_vmid') or vmid))
+        try:
+            family, source = describe_windows_family(
+                *_template_name_tags(data.get('template_vmid') or vmid))
+        except Exception as e:  # noqa: BLE001
+            current_app.logger.warning('First start of VM %s is not skipped: %s', vmid, e)
+            return False
         # Not by ostype: Proxmox uses "win11" for Server 2022/2025 as well.
         data['skip_oobe'] = family == 'win11' and source in ('tag', 'name')
     return data['skip_oobe']
