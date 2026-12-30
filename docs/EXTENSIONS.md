@@ -61,7 +61,7 @@ removed or its signature changed. Adding a hook doesn't bump it.
 | Hook | Default | What it controls |
 |---|---|---|
 | `set_edition("community" \| "enterprise")` | `community` | Shown in the page footer and in `GET /api/version` (`edition`) |
-| `set_offline_join_provider(provider)` | None: Community joins with `Add-Computer` (the Enterprise add-on provides one) | Offline domain join. `provider.enabled()` decides whether the UI plans ODJ. `provider.provision(data, hostname)` returns the base64 provisioning blob, or `None` to fall back to `Add-Computer`. |
+| `set_offline_join_provider(provider)` | None: Community joins with `Add-Computer` (the Enterprise add-on provides one) | Offline domain join. `provider.enabled()` decides whether the UI plans ODJ. `provider.provision(data, hostname)` returns the base64 provisioning blob. It returns `None`, or raises `OfflineJoinUnavailable(reason)`, when it could not prepare the join. |
 
 | `set_auth_backend(backend)` | `SinglePasswordBackend` (`app/auth.py`): one operator account, user id 1 | Sign-in for the web UI: `load_user`, `authenticate(form)`, `launch_user()` for PDM one-click launch, `must_change_password(user)`, `default_credentials_in_use()`, `change_password(...)`, `login_template` and `login_error`. See `AuthBackend` in `app/extensions.py`. |
 | `set_authorizer(fn)` | `allow_all` | `fn(principal, permission) -> bool` decides every permission check |
@@ -70,9 +70,18 @@ removed or its signature changed. Adding a hook doesn't bump it.
 | `add_nav_item(label, endpoint, permission=None, order=100)` | none | A link in the top bar for signed-in users. With `permission`, it's shown only to users who hold it. The core links use order 10–30. An item whose endpoint doesn't exist is logged and left out. |
 | `add_permission(name, description)` | none | A permission for the add-on's own pages, for example `users.manage` (dotted lowercase; core names can't be redefined). Usable in `@requires`, `add_nav_item` and `can()`; the authorizer decides who holds it. Call it before importing modules that use the name in `@requires`. Since core 2.10.0. |
 
-The worker never lets a provider error fail a job. If `provision` raises or
-returns nothing, the join falls back to the credential-based `Add-Computer`
-path.
+`provision` runs after the clone has started and before anything about the domain
+is written into it. `data` still has the join credentials then. Once it returns a
+blob, the core drops them, so the join password never enters the VM.
+
+Without a blob the VM joins later with `Add-Computer` and the password. With
+`DOMAIN_JOIN_REQUIRE_OFFLINE=true` the job fails instead. The core reads that
+setting itself, so it also holds when no provider is loaded.
+
+The job log shows the text of `OfflineJoinUnavailable` (in `app.extensions`), so
+keep secrets out of it. Any other exception counts as "not prepared", and only the
+worker log has its details. Cores before this exception was added treat it the same
+way, so raising it did not change `EXTENSION_API`.
 
 ## Permissions
 

@@ -38,6 +38,7 @@ from app.validators import ValidationError, validate_mac
 from app.task_progress import (
     append_task_log,
     log_clone_left_alone,
+    log_prepared_account,
     record_domain_join_method,
     record_host_dc_preflight,
     update_task_progress,
@@ -45,6 +46,7 @@ from app.task_progress import (
 from app.sysprep_render import (
     _validate_sysprep_network,
     _prepare_domain_join,
+    use_offline_join,
     _render_sysprep_files,
     _decide_skip_oobe,
     _delete_old_markers,
@@ -220,6 +222,7 @@ def _abandon_cancelled_clone(task_id, vmid=None, hostname=None, data=None):
         elif not task.message:
             task.message = 'Cancelled; clone abandoned (tagged failed-customization).'
         append_task_log(task, task.message)
+        log_prepared_account(task, hostname)
         db.session.commit()
     if task and vmid:
         _mark_clone_failed(task, vmid, hostname=hostname or task.hostname, data=data, stop=True)
@@ -240,6 +243,7 @@ def _fail_sysprep_task(task_id, message, vmid=None, hostname=None, error_code=No
     # Short badge / list text (DB column historically VARCHAR(512)).
     task.message = full if len(full) <= 512 else (full[:509] + '...')
     append_task_log(task, full)
+    log_prepared_account(task, hostname)
     if error_code:
         task.error_code = error_code
     if vmid is not None:
@@ -255,6 +259,39 @@ def _log_line(task_id, message):
     """Add a line to the job log without changing the job's status or message."""
     append_task_log(Task.query.get(task_id), message)
     db.session.commit()
+
+
+def _record_join_method(task_id, data, method):
+    """Keep the chosen AD join path on the job, for the job page and later messages."""
+    from app.task_options import options_to_json
+
+    data['domain_join_method'] = method
+    task = Task.query.get(task_id)
+    if task:
+        task.options_json = options_to_json(data)
+        record_domain_join_method(task, method)
+        db.session.commit()
+
+
+def _prepare_offline_join(task_id, vmid, data, hostname):
+    """Prepare an offline domain join, if a provider can. Returns ``(prepared, reason)``.
+
+    Once prepared, the join credentials are gone from ``data``, so nothing written
+    into the VM after this can contain them. Preparing it also proves the account.
+    """
+    from app.extensions import OfflineJoinUnavailable, registry as extensions
+
+    try:
+        blob = extensions.provision_offline_join(data, hostname)
+        reason = 'the worker log has the details'
+    except OfflineJoinUnavailable as e:
+        blob, reason = None, str(e).strip().rstrip('.') or 'no reason given'
+        app.logger.warning('VM %s: offline join not prepared: %s', vmid, reason)
+    if not blob:
+        return False, reason
+    use_offline_join(data, blob)
+    _record_join_method(task_id, data, 'odj')
+    return True, ''
 
 
 def _give_up_setup_cd(task_id, progress, reason, *, encrypted):
@@ -326,6 +363,17 @@ def sysprep_workflow_task(self, task_id, data):
                 app.config.get('WINDOWS_FILES_STORAGE'),
                 log=lambda msg: _log_line(task_id, msg),
             ) as setup_cd:
+                try:
+                    # Again here: the job may have waited while the setting or the
+                    # provider changed, and nothing is cloned yet.
+                    from app.domain_preflight import check_offline_join_available
+                    check_offline_join_available(data)
+                except ValidationError as e:
+                    _fail_sysprep_task(
+                        task_id, str(e), hostname=hostname,
+                        error_code='offline_join_required', data=data,
+                    )
+                    return
                 try:
                     require_windows_guest(data['template_vmid'])
                     _validate_sysprep_network(data)
@@ -487,7 +535,44 @@ def sysprep_workflow_task(self, task_id, data):
                 if _task_cancelled(task_id):
                     _abandon_cancelled_clone(task_id, vmid=new_vmid, hostname=hostname, data=data)
                     return
-                if _as_bool(data.get('join_domain'), False):
+                joins_domain = _as_bool(data.get('join_domain'), False)
+                joins_offline = False
+                if joins_domain:
+                    from app.domain_guest_probe import check_domain_network_in_guest
+                    from app.domain_preflight import offline_join_required
+                    from app.extensions import registry as extensions
+                    offline_planned = extensions.offline_join_enabled()
+                    if offline_planned:
+                        update_task_progress(task_id, 76, 'Checking the network path to the domain...')
+                        warning = check_domain_network_in_guest(new_vmid, data)
+                        if warning:
+                            _log_line(task_id, warning)
+                        # Last look before an account is created in AD.
+                        if _task_cancelled(task_id):
+                            _abandon_cancelled_clone(
+                                task_id, vmid=new_vmid, hostname=hostname, data=data)
+                            return
+                        update_task_progress(task_id, 77, 'Preparing the offline domain join...')
+                    joins_offline, reason = _prepare_offline_join(
+                        task_id, new_vmid, data, hostname)
+                    if not joins_offline and offline_join_required():
+                        _fail_sysprep_task(
+                            task_id,
+                            f'The offline domain join could not be prepared: {reason}. The build was '
+                            'stopped, because DOMAIN_JOIN_REQUIRE_OFFLINE keeps the join password '
+                            'out of VMs.',
+                            vmid=new_vmid,
+                            hostname=hostname,
+                            error_code='offline_join_required',
+                            data=data,
+                        )
+                        return
+                    if not joins_offline and offline_planned:
+                        _log_line(
+                            task_id,
+                            f'The offline domain join could not be prepared: {reason}. The VM '
+                            'joins with the password after its first start instead.')
+                if joins_domain and not joins_offline:
                     try:
                         from app.domain_guest_probe import probe_domain_credentials_in_guest
                         probe_domain_credentials_in_guest(
@@ -507,22 +592,8 @@ def sysprep_workflow_task(self, task_id, data):
                         return
                 set_lifecycle_tag(new_vmid, 'lifecycle-customizing')
                 update_task_progress(task_id, 80, "Resolving product key and writing sysprep files...")
-                # Provision the AD computer account now that the clone exists, so
-                # specialize can join offline. Soft-fails to late Add-Computer.
-                if _as_bool(data.get('join_domain'), False):
-                    from app.extensions import registry as extensions
-                    from app.task_options import options_to_json
-                    odj_blob = extensions.provision_offline_join(data, hostname)
-                    if odj_blob:
-                        data['odj_account_data'] = odj_blob
-                        data['domain_join_method'] = 'odj'
-                    else:
-                        data['domain_join_method'] = 'add-computer'
-                    join_task = Task.query.get(task_id)
-                    if join_task:
-                        join_task.options_json = options_to_json(data)
-                        record_domain_join_method(join_task, data.get('domain_join_method'))
-                        db.session.commit()
+                if joins_domain and not joins_offline:
+                    _record_join_method(task_id, data, 'add-computer')
                 _ensure_server_product_key(data, new_vmid)
                 if _decide_skip_oobe(data, new_vmid):
                     update_task_progress(

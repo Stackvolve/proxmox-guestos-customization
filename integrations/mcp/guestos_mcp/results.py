@@ -38,6 +38,9 @@ ERROR_HINTS: Dict[str, str] = {
     'domain_cred_probe': 'The join account could not bind to a DC from inside the clone '
                          '(VLAN/DHCP/DNS or the profile account). Read class=/guest_ip= in the '
                          'message; do not re-run Sysprep on that clone.',
+    'offline_join_required': 'This GuestOS never puts the join password into a VM, and the offline '
+                             'domain join could not be prepared. The message or the worker log says '
+                             'why. A GuestOS administrator has to fix that.',
     'sysprep_guest_failed': 'Sysprep failed inside the guest (often AppX packages on Windows 11). '
                             'The template needs fixing; the message carries the Panther log excerpt.',
     'sysprep_timeout': 'Sysprep did not shut the clone down in time. Check the clone console '

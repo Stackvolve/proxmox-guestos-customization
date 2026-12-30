@@ -51,6 +51,26 @@ def _collect_join_targets(data) -> list[str]:
     return targets
 
 
+def offline_join_required() -> bool:
+    """True when a join password must never enter a VM (``DOMAIN_JOIN_REQUIRE_OFFLINE``)."""
+    from app import app
+
+    return bool(app.config.get('DOMAIN_JOIN_REQUIRE_OFFLINE'))
+
+
+def check_offline_join_available(data) -> None:
+    """Refuse a domain join that could only be done with the password inside the VM."""
+    from app.extensions import registry
+
+    if not _as_bool((data or {}).get('join_domain'), False):
+        return
+    if offline_join_required() and not registry.offline_join_enabled():
+        raise ValidationError(
+            'Domain joins are refused: DOMAIN_JOIN_REQUIRE_OFFLINE keeps the join password out '
+            'of VMs, and no offline join is available on this GuestOS.'
+        )
+
+
 def check_domain_join_preflight(data, timeout: float = 2.0):
     """Best-effort host reachability check when ``join_domain`` is set.
 

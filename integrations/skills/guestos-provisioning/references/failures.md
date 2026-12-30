@@ -59,6 +59,7 @@ explain a failed or slow job; do not act on a VM beyond reading its status.
 |---|---|
 | `validation` | Input rejected by the worker; nothing usable was created, or the clone is tagged failed. |
 | `domain_cred_probe` | Before Sysprep, the join account could not bind to a DC from inside the clone. The message carries `class=`, `guest_ip=`, `username=` (never a password). Usually VLAN/DHCP/DNS, sometimes the account. |
+| `offline_join_required` | `DOMAIN_JOIN_REQUIRE_OFFLINE` keeps the join password out of VMs, and the offline join could not be prepared. Nothing was written into the VM. The message has the reason. |
 | `sysprep_guest_failed` | Sysprep failed in the guest. For Windows 11 "installed for a user but not provisioned for all users" the template carries the problem. |
 | `sysprep_timeout` | Sysprep did not shut the clone down in time. |
 | `verify` | Sysprep ran, verification failed (hostname, IP or domain). The VM may be usable. |

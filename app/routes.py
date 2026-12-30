@@ -292,6 +292,12 @@ def resolve_domain_join_from_request(data, apply_network=True):
         data['domain_password'] = profile.get('domain_password')
     # else: domain_name / username / password come from the request body as typed
     try:
+        from app.domain_preflight import check_offline_join_available
+        check_offline_join_available(data)
+    except ValidationError as e:
+        msg = str(e)
+        return False, _json_field_error(msg, join_domain=msg)
+    try:
         from app.domain_credentials import prepare_join_credentials
         prepare_join_credentials(data)
     except ValidationError as e:
@@ -1128,6 +1134,7 @@ def sysprep_form():
         specs=specs,
         workflow_flags={
             'odj': extensions.offline_join_enabled(),
+            'odj_required': bool(app.config.get('DOMAIN_JOIN_REQUIRE_OFFLINE')),
             'appx_guard': bool(app.config.get('SYSPREP_APPX_GUARD', True)),
             'readiness': (app.config.get('SYSPREP_READINESS') or 'probe'),
             'restart_if_pending': bool(app.config.get('SYSPREP_RESTART_IF_PENDING', True)),

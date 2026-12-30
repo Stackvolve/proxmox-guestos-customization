@@ -19,7 +19,7 @@ from flask import current_app
 
 from app import app, celery, db, job_locks
 from app.models import BatchRequest, Task, _utcnow
-from app.task_progress import append_task_log, log_clone_left_alone
+from app.task_progress import append_task_log, log_clone_left_alone, log_prepared_account
 
 _INFLIGHT = frozenset({'PENDING', 'STARTED', 'PROGRESS'})
 _TERMINAL = frozenset({'SUCCESS', 'FAILURE', 'CANCELLED', 'REJECTED'})
@@ -131,6 +131,7 @@ def _close_as_stale(tasks, msg):
         task.error_details = msg
         task.message = msg if len(msg) <= 512 else (msg[:509] + '...')
         append_task_log(task, msg)
+        log_prepared_account(task)
         task.updated_at = _utcnow()
         reaped.append({
             'task_id': task.id,

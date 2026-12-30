@@ -126,6 +126,26 @@ Jobs history stores `domain_username` (and profile/domain) but never
 log so operators can diagnose without using the join account. See
 [FAILURE_RUNBOOK.md](FAILURE_RUNBOOK.md).
 
+### Where the join password goes
+
+| | Join password in the VM |
+|---|---|
+| Community, or no offline join prepared | Yes: for the credential check before Sysprep, and in `setup.ps1` until the join is done. Both are deleted afterwards. |
+| Offline join prepared by an add-on | Never. The answer file has the data for this one computer account, including that account's own password, until setup deletes it. |
+| `DOMAIN_JOIN_REQUIRE_OFFLINE=true` | Never. Without a prepared join the start is refused, or the build stops with `offline_join_required`. |
+
+With a prepared offline join:
+
+- The credential check in the VM (step 5) is skipped, because preparing the join has
+  already proved the account. Instead the VM tests whether it reaches a DC on port 389.
+  That only warns in the job log: the VM does not have its final address yet. The secure
+  channel check at the end decides.
+- `setup.ps1` only checks that Windows joined. If it did not, the build fails with
+  `domain-join-failed:offline_join`. There is no second attempt with the password.
+- The computer account is in AD before Windows is set up. If the build then fails, is
+  cancelled or gets lost, the job log names the account. GuestOS does not delete it. A
+  new build with the same name is refused until someone does.
+
 The **Enterprise** edition (from 2.9.0) can also join during **specialize**
 (Offline Domain Join, off by default), with no credentials in the answer file and
 `Add-Computer` as the fallback. The Community edition always uses late

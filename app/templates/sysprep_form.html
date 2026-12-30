@@ -432,6 +432,7 @@
         <h3 class="h6 mt-3">What happens next</h3>
         <ol id="review-steps" class="small ps-3 mb-2"
             data-odj="{{ 'true' if workflow_flags.odj else 'false' }}"
+            data-odj-required="{{ 'true' if workflow_flags.odj_required else 'false' }}"
             data-appx-guard="{{ 'true' if workflow_flags.appx_guard else 'false' }}"
             data-readiness="{{ workflow_flags.readiness }}"
             data-restart-if-pending="{{ 'true' if workflow_flags.restart_if_pending else 'false' }}"></ol>
@@ -936,7 +937,10 @@
             'local accounts copied from the template (only the built-in Administrator stays enabled).');
         if (joining) {
             steps.push(flags.odj === 'true'
-                ? 'Join ' + domainLabel + ' during Sysprep with an offline join blob (falls back to Add-Computer after setup if the DC cannot be reached).'
+                ? 'Join ' + domainLabel + ' during Sysprep with an offline join prepared by GuestOS. The join password stays out of the VM. ' +
+                    (flags.odjRequired === 'true'
+                        ? 'If the join cannot be prepared, the build stops.'
+                        : 'If the join cannot be prepared, the VM joins with the password after setup.')
                 : 'Join ' + domainLabel + ' after setup with Add-Computer, then reboot once.');
         }
         steps.push('Verify hostname and IP' + (joining ? ', domain membership and the secure channel to a DC' : '') +
