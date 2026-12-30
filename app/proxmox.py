@@ -2,8 +2,8 @@ import hashlib
 import base64
 from proxmoxer import ProxmoxAPI
 from app import app
+from app.setup_cd_crypto import parse_smbios1
 import time
-import uuid
 import re
 import logging
 import os
@@ -692,6 +692,31 @@ def rename_vm(vmid, name):
         return False, f"Failed to rename VM {vmid}: {e}"
 
 
+def _smbios_uuid(config):
+    """UUID in a VM's ``smbios1`` option. Proxmox gives every clone a new one."""
+    return parse_smbios1((config or {}).get('smbios1')).get('uuid', '').lower()
+
+
+def is_same_vm(vmid, vm_uuid):
+    """True when ``vmid`` is still the VM with this UUID.
+
+    Proxmox gives the number of a deleted VM to the next new one, so a number
+    kept by a job may belong to somebody else's VM by now. False when that
+    cannot be ruled out.
+    """
+    if not vm_uuid:
+        return False
+    try:
+        node = _get_vm_node(vmid)
+        if not node:
+            return False
+        config = get_proxmox_api().nodes(node).qemu(vmid).config.get()
+        return _smbios_uuid(config) == str(vm_uuid).lower()
+    except Exception as e:  # noqa: BLE001 - not proven, so not the same VM
+        logging.warning('Could not check which VM has the number %s: %s', vmid, e)
+        return False
+
+
 def mark_vm_customization_failed(vmid, hostname=None):
     """Rename clone and tag it for failed customization analysis (no delete)."""
     base = (hostname or f'vm{vmid}').strip() or f'vm{vmid}'
@@ -894,8 +919,7 @@ def clone_vm(template_vmid, hostname, cores, ram, bridge, vlan, max_attempts=5, 
             + (f": {last_error}" if last_error else "")
         )
 
-    vm_uuid = str(uuid.uuid4())
-    _update_vm_tags(new_vmid, node, tags_to_add=[f'uuid:{vm_uuid}', 'lifecycle-cloning'])
+    _update_vm_tags(new_vmid, node, tags_to_add=['lifecycle-cloning'])
 
     cfg = proxmox.nodes(node).qemu(new_vmid).config.get() or {}
     nic_list = list(nics) if nics else [{'bridge': bridge, 'vlan': vlan}]
@@ -919,7 +943,7 @@ def clone_vm(template_vmid, hostname, cores, ram, bridge, vlan, max_attempts=5, 
 
     proxmox.nodes(node).qemu(new_vmid).config.post(**post_kwargs)
 
-    return {'vmid': new_vmid, 'uuid': vm_uuid}
+    return {'vmid': new_vmid, 'uuid': _smbios_uuid(cfg)}
 
 
 def apply_cloudinit_config(vmid, *, nics=None, nameservers=None, searchdomain=None,
