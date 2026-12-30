@@ -5,6 +5,10 @@
   <h1 class="mb-0">{% if task and task.hostname %}{{ task.hostname }}{% else %}Task Status{% endif %}</h1>
   <span id="job-status-badge" class="badge text-bg-secondary">{{ task.status if task else '—' }}</span>
   <span class="ms-auto small text-muted">Elapsed <span id="job-elapsed" class="fw-semibold font-monospace">—</span></span>
+  {% if task and task.status in ('PENDING', 'STARTED', 'PROGRESS') and can('task.cancel') %}
+  <button type="button" class="btn btn-outline-danger btn-sm" id="cancel-job-btn"
+          data-cancel-url="{{ url_for('api_cancel_task', task_id=task.id) }}">Cancel job</button>
+  {% endif %}
 </div>
 <p class="page-lead">Live progress for the background job. Options, the job log and errors stay available after the run finishes.</p>
 
@@ -118,6 +122,7 @@
     const eventLog = document.getElementById('job-event-log');
     const joinSummary = document.getElementById('join-summary');
     const resultVm = document.getElementById('job-result-vm');
+    const cancelBtn = document.getElementById('cancel-job-btn');
     const urlParts = window.location.pathname.split('/');
     const taskId = urlParts[urlParts.length - 1];
     let pollInterval;
@@ -265,6 +270,7 @@
                 joinNotes.hidden = !(join.notes && join.notes.length);
             }
             if (finished) {
+                if (cancelBtn) cancelBtn.hidden = true;
                 clearInterval(pollInterval);
                 clearInterval(tickInterval);
                 if (data.status === 'SUCCESS') {
@@ -309,6 +315,36 @@
                 statusMessage.innerText = 'Stopped polling after repeated errors. Open Jobs to review this task.';
             }
         }
+    }
+
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', async function () {
+            if (!window.confirm(
+                'Cancel this job?\n\n' +
+                'The VM is not deleted. If it already exists, GuestOS stops it, renames it to ' +
+                '"failed-…" and tags it failed-customization. Delete it in Proxmox when you ' +
+                'no longer need it.'
+            )) return;
+            cancelBtn.disabled = true;
+            try {
+                const meta = document.querySelector('meta[name="csrf-token"]');
+                const headers = { 'Accept': 'application/json', 'Content-Type': 'application/json' };
+                if (meta) headers['X-CSRFToken'] = meta.getAttribute('content');
+                const resp = await fetch(cancelBtn.getAttribute('data-cancel-url'), {
+                    method: 'POST', headers: headers, body: '{}'
+                });
+                if (!resp.ok) {
+                    const err = await resp.json().catch(function () { return {}; });
+                    window.alert(err.error || ('Cancel failed (HTTP ' + resp.status + ')'));
+                    cancelBtn.disabled = false;
+                    return;
+                }
+                window.location.reload();
+            } catch (e) {
+                window.alert('Cancel failed: ' + e);
+                cancelBtn.disabled = false;
+            }
+        });
     }
 
     pollInterval = setInterval(pollTaskStatus, 2000);

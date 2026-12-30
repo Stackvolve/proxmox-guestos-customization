@@ -228,9 +228,22 @@ Failed jobs **do not** auto-delete the clone. GuestOS:
 
 Find them in PVE by tag `failed-customization` or name prefix `failed-`. Inspect, then delete manually when done.
 
-Cancelled jobs (batch cancel or mid-flight cancel after clone) also tag/stop the
-clone when a `result_vmid` is known — they should not remain as untagged
-`lifecycle-*` runners.
+Cancelled jobs (one job or a batch) also tag/stop the clone when a `result_vmid`
+is known — they should not remain as untagged `lifecycle-*` runners.
+
+### Cancel one job
+
+Use **Cancel job** on the job page, or `POST /api/tasks/<id>/cancel`
+(permission `task.cancel`). It also works when the worker that ran the job is
+gone. The job becomes `CANCELLED` at once and no longer counts against the
+limits. Cancelling **never deletes a VM**: an existing clone is renamed, tagged
+`failed-customization` and stopped. Notes:
+
+- A worker that still runs the job stops at its next check, which can take some
+  minutes. If it was still copying the template, it tags the clone after that.
+- A finished job is refused with HTTP 409.
+- If Proxmox does not answer, the job is cancelled all the same, but the clone
+  may still run without a tag. The web log has the reason.
 
 ### Stage tags (lifecycle-*)
 
@@ -309,18 +322,55 @@ Mitigations:
 
 ### Stuck RUNNING / PROGRESS jobs
 
-GuestOS auto-heals the ledger on Jobs page, `/api/metrics`, batch GET, and bulk
-admission:
+GuestOS auto-heals the ledger when a worker starts (lost jobs only), and on the
+Jobs page, `/api/metrics`, `/api/tasks?running=1`, batch GET, and at Windows starts:
 
 - **Finished batches** left `RUNNING` are finalized to `SUCCESS` / `FAILED` /
   `CANCELLED` once every child task is terminal.
+- **Lost jobs**, whose worker process is gone (upgrade, `docker compose up -d`,
+  reboot, out of memory), are marked `FAILURE` (`error_code=stale`, "The GuestOS
+  worker stopped while it was running this job"). See below.
 - **Orphan inflight tasks** (`PENDING`/`STARTED`/`PROGRESS`) with no
   `updated_at` activity for `TASK_STALE_AFTER_SECONDS` (default **6 hours**) are
   marked `FAILURE` (`error_code=stale`) and any clone is tagged
   `failed-customization`. Celery workflows also have a ~4h soft time limit.
 
+To end one job by hand, [cancel it](#cancel-one-job).
+
 To force a sweep: open **Jobs** or call `GET /api/metrics` (response includes
 `janitor.tasks_reaped` / `janitor.batches_finalized`).
+
+#### Jobs lost in a worker restart
+
+A build cannot continue after its worker process ends. While a process runs a
+step of a job, it holds a file lock in `instance/job-locks` (Compose volume
+`app-instance`). The system gives the lock back only when the process is gone, so
+GuestOS closes the job when the lock is free, and never because a job or a worker
+is silent. A job that another worker runs, or that waits in a queue, stays open.
+
+After such a failure:
+
+1. Look for the clone in Proxmox. A known clone is renamed and tagged
+   `failed-customization`, but **not stopped**. If the worker stopped while the
+   template was being copied, the job has no VM ID and the clone has no tag.
+2. If the build used a setup CD, the worker could not remove it. Set the VM's CD
+   drive to "no media" and delete the ISO: it holds the Administrator password
+   unless it was encrypted; then also empty the VM's SMBIOS `sku`.
+3. Start again with a new `request_id`.
+
+These jobs are not recognised as lost, and stay open until you cancel them or
+until `TASK_STALE_AFTER_SECONDS`:
+
+- Jobs started by a GuestOS version without these locks. This includes jobs that
+  run while you upgrade **to** the first version that has them.
+- Jobs whose worker stopped in the instant between two steps, or before the
+  first step took its lock.
+- All jobs, when the broker is not Redis or cannot be read, or when the web app
+  and the workers do not share one `instance` directory on a disk where file
+  locks work between them. The Compose files meet both conditions.
+
+A job that a killed worker had fetched but not started is not lost. Redis gives
+it to a worker again after up to one hour (Celery's visibility timeout).
 
 ## SQLite ledger backup
 

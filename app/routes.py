@@ -909,6 +909,11 @@ def api_list_tasks():
     except ValueError:
         offset = 0
 
+    if str(request.args.get('running') or '').lower() in ('1', 'true', 'yes'):
+        # Tools ask this before they start work: leave out jobs that are gone.
+        from app.task_janitor import sweep_job_ledger
+        sweep_job_ledger()
+
     q = _apply_task_filters(Task.query)
     total = q.count()
     cursor = (request.args.get('cursor') or '').strip()
@@ -1896,6 +1901,71 @@ def api_get_batch(batch_id):
     })
 
 
+def _mark_cancelled(tasks):
+    """Set jobs to CANCELLED; the caller commits. A worker stops at its next check."""
+    for task in tasks:
+        task.status = 'CANCELLED'
+        task.progress = 100
+        task.message = 'Cancelled by operator.'
+        append_task_log(task, task.message)
+
+
+def _stop_cancelled_clones(tasks):
+    """Best-effort: rename, tag and stop clones that are already known. Never deletes one."""
+    for task in tasks:
+        if not task.result_vmid:
+            continue
+        try:
+            override = attach_pve_override({'remote_id': task.remote_id or ''})
+            with use_pve_override(override):
+                mark_vm_customization_failed(task.result_vmid, hostname=task.hostname)
+                try:
+                    power_off_vm(task.result_vmid)
+                except Exception as e:
+                    app.logger.warning(
+                        'Cancel stop failed for VM %s: %s', task.result_vmid, e
+                    )
+        except Exception as e:
+            app.logger.warning(
+                'Cancel mark failed for VM %s: %s', task.result_vmid, e
+            )
+
+
+@app.route('/api/tasks/<task_id>/cancel', methods=['POST', 'OPTIONS'])
+@csrf.exempt
+@login_or_api_token_required
+@with_session_csrf
+@requires('task.cancel')
+def api_cancel_task(task_id):
+    """Cancel one job, whether or not its worker is still there."""
+    if request.method == 'OPTIONS':
+        return ('', 204)
+    task = Task.query.get(task_id)
+    if not task:
+        return jsonify({'error': 'Task not found'}), 404
+    if not _task_is_running(task.status):
+        return jsonify({
+            'error': f'This job has already finished ({task.status}).',
+            'status': task.status,
+        }), 409
+    _mark_cancelled([task])
+    db.session.commit()
+    _stop_cancelled_clones([task])
+    if task.batch_id:
+        from app.task_janitor import finalize_batch_if_done
+        batch = BatchRequest.query.get(task.batch_id)
+        if batch:
+            batch.cancelled_items = Task.query.filter_by(
+                batch_id=batch.id, status='CANCELLED').count()
+            db.session.commit()
+            finalize_batch_if_done(batch.id)
+    return jsonify({
+        'task_id': task.id,
+        'status': task.status,
+        'result_vmid': task.result_vmid,
+    }), 200
+
+
 @app.route('/api/batches/<batch_id>/cancel', methods=['POST', 'OPTIONS'])
 @csrf.exempt
 @login_or_api_token_required
@@ -1914,34 +1984,12 @@ def api_cancel_batch(batch_id):
         )
         .all()
     )
-    for task in cancellable:
-        task.status = 'CANCELLED'
-        task.progress = 100
-        task.message = 'Cancelled by operator.'
-        append_task_log(task, task.message)
+    _mark_cancelled(cancellable)
     batch.status = 'CANCELLED'
     batch.cancelled_items = len(cancellable)
     batch.message = 'Batch cancelled; running tasks marked cancelled best-effort.'
     db.session.commit()
-
-    # Best-effort: tag/stop clones that already have a result_vmid.
-    for task in cancellable:
-        if not task.result_vmid:
-            continue
-        try:
-            override = attach_pve_override({'remote_id': task.remote_id or ''})
-            with use_pve_override(override):
-                mark_vm_customization_failed(task.result_vmid, hostname=task.hostname)
-                try:
-                    power_off_vm(task.result_vmid)
-                except Exception as e:
-                    app.logger.warning(
-                        'Cancel stop failed for VM %s: %s', task.result_vmid, e
-                    )
-        except Exception as e:
-            app.logger.warning(
-                'Cancel mark failed for VM %s: %s', task.result_vmid, e
-            )
+    _stop_cancelled_clones(cancellable)
 
     return jsonify({
         'batch_id': batch_id,

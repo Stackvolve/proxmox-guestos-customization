@@ -95,7 +95,7 @@ Before calling the view, the core asks the authorizer
 | `preset.view` | List domain profiles and admin secret names (never values) |
 | `task.view` | See jobs, batches, job progress and provisioning limits |
 | `task.start` | Start clone and customization jobs (single and bulk) |
-| `task.cancel` | Cancel a running batch |
+| `task.cancel` | Cancel a running job or batch |
 | `spec.view` | See customization specs |
 | `spec.edit` | Create, change and delete customization specs |
 | `domain.test` | Test domain join credentials against AD |

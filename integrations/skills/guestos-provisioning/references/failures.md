@@ -64,7 +64,7 @@ explain a failed or slow job; do not act on a VM beyond reading its status.
 | `verify` | Sysprep ran, verification failed (hostname, IP or domain). The VM may be usable. |
 | `verify_exception` | The verify step crashed. Check worker health/logs. |
 | `time_limit` | Workflow hit its time limit (~4h). |
-| `stale` | No update for `TASK_STALE_AFTER_SECONDS` (default 6h); marked failed by the janitor. |
+| `stale` | The worker that ran the job is gone (restart, upgrade, crash), or no update for `TASK_STALE_AFTER_SECONDS` (default 6h). The job message says which. |
 | `proxmox_unavailable` | The worker could not read the template from Proxmox (connection or server problem). The template is not known to be wrong. |
 | `secrets_stash` | Server could not stash secrets (Redis/database). Nothing was cloned. |
 
