@@ -46,8 +46,8 @@ ERROR_HINTS: Dict[str, str] = {
               'see the checks and the event log join-diag: lines.',
     'verify_exception': 'The verify step crashed. Check verify-worker health and logs.',
     'time_limit': 'The workflow hit its time limit. Check the clone console and worker health.',
-    'stale': 'No progress for TASK_STALE_AFTER_SECONDS; the janitor marked the job failed. '
-             'Usually a worker restart or a hung guest.',
+    'stale': 'The worker that ran the job is gone (restart, upgrade or crash), or the job made no '
+             'progress for TASK_STALE_AFTER_SECONDS. The message says which.',
     'proxmox_unavailable': 'GuestOS could not read the template from Proxmox (connection or server '
                            'problem, not a wrong template). Start again with a new request_id once '
                            'Proxmox answers.',

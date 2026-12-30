@@ -82,6 +82,9 @@ paths:
           name: running
           schema:
             type: boolean
+          description: >
+            Only jobs that are PENDING, STARTED or PROGRESS. Jobs whose worker
+            process is gone are first closed as FAILURE with error_code stale.
         - in: query
           name: limit
           schema:
@@ -129,6 +132,55 @@ paths:
           description: Task payload
         '404':
           description: Not found
+  /api/tasks/{task_id}/cancel:
+    post:
+      summary: Cancel one pending or running job
+      description: >
+        Sets the job to CANCELLED at once, also when its worker is gone. A worker
+        that still runs the job stops at its next check, which can take some
+        minutes. No VM is deleted: a clone that is already known is renamed to
+        failed-<hostname>, tagged failed-customization and stopped (best effort;
+        the job is cancelled even when Proxmox does not answer). Needs the
+        permission task.cancel. Browser sessions must send X-CSRFToken.
+      security:
+        - bearerAuth: []
+        - apiToken: []
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task_id:
+                    type: string
+                  status:
+                    type: string
+                    enum: [CANCELLED]
+                  result_vmid:
+                    type: integer
+                    nullable: true
+                    description: The clone, if one is known. It still exists.
+        '400':
+          description: CSRF token missing or invalid (browser session only)
+        '401':
+          description: Unauthorized
+        '403':
+          description: The caller does not hold task.cancel
+        '404':
+          description: Not found
+        '409':
+          description: >
+            The job has already finished; nothing was changed. The body has its
+            status.
   /api/domain/test_credentials:
     post:
       summary: Test AD join credentials and Target OU (host LDAP; no clone)

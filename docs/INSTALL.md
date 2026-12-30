@@ -604,7 +604,7 @@ Do **not** expose Redis or `:5001` on a public interface.
 
 | Task | How |
 |------|-----|
-| Upgrade GuestOS | Prefer `export GUESTOS_VERSION=…` → `docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull && … up -d --no-build`. Or `git pull` → `docker compose up -d --build`. |
+| Upgrade GuestOS | Prefer `export GUESTOS_VERSION=…` → `docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull && … up -d --no-build`. Or `git pull` → `docker compose up -d --build`. Jobs that are running are lost: wait for them or [cancel them](FAILURE_RUNBOOK.md#cancel-one-job) first. |
 | Upgrade PDM fork | Rebuild `.deb`s → install → keep `apt-mark hold` |
 | Rotate secrets | Change `.env` + matching `guestos.cfg` → restart Compose + PDM service |
 | After major workflow changes | Run lab/prod smoke once (API script and/or one PDM Customize) — not a daily cron |

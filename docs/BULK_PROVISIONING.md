@@ -9,6 +9,7 @@ single workflows.
 - `GET /api/batches` — list batches.
 - `GET /api/batches/<batch_id>` — batch details + tasks.
 - `POST /api/batches/<batch_id>/cancel` — best-effort cancel pending/running items.
+- `POST /api/tasks/<task_id>/cancel` — cancel one item; the others go on.
 - `GET /api/tasks?batch_id=<batch_id>` — task-level view.
 - `GET /api/metrics` — inflight counters by status/remote.
 - `GET /api/provision_limits?template_vmid=&remote_id=` — ceilings, remaining daily/batch quota, storage status.

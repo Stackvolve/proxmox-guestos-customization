@@ -3,7 +3,7 @@ import logging
 
 from celery.exceptions import SoftTimeLimitExceeded
 
-from app import celery, app, db
+from app import celery, app, db, job_locks
 from app.models import Task, _utcnow
 from app.task_janitor import finalize_batch_if_done as _finalize_batch_if_done
 from app.proxmox import (
@@ -625,6 +625,7 @@ def sysprep_workflow_task(self, task_id, data):
                 update_task_progress(task_id, 95, "Clone and Sysprep phase complete; queued for verification...")
                 # Do not pass admin/domain secrets (or packed join blob) into verify queue.
                 scrub_workflow_secrets(data)
+                job_locks.handed_over(self.request.id)
                 sysprep_verify_task.apply_async(
                     args=(task_id, new_vmid, data),
                     queue='verify_queue',
@@ -928,6 +929,7 @@ def linux_cloudinit_workflow_task(self, task_id, data):
                 set_lifecycle_tag(new_vmid, 'lifecycle-verifying')
                 update_task_progress(task_id, 90, "Queued for Linux verification...")
                 scrub_workflow_secrets(data)
+                job_locks.handed_over(self.request.id)
                 linux_verify_task.apply_async(
                     args=(task_id, new_vmid, data),
                     queue='verify_queue',
