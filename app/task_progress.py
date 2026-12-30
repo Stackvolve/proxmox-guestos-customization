@@ -82,7 +82,17 @@ def record_domain_join_method(task, method: str) -> None:
         append_task_log(task, 'AD join path: late Add-Computer after OOBE')
 
 
-def update_task_progress(task_id, progress, message, result_vmid=None, result_ip_address=None):
+def log_clone_left_alone(task, vmid):
+    """Say in the job log why the VM with the job's number was not touched."""
+    append_task_log(task, (
+        f'VM {vmid} was not renamed, tagged or stopped: GuestOS could not confirm that '
+        f'it is still the clone of this job. Check it in Proxmox.'
+    ))
+    db.session.commit()
+
+
+def update_task_progress(task_id, progress, message, result_vmid=None, result_ip_address=None,
+                         vm_uuid=None):
     """Update task progress (and optional result fields)."""
     task = Task.query.get(task_id)
     if task:
@@ -95,6 +105,8 @@ def update_task_progress(task_id, progress, message, result_vmid=None, result_ip
         task.updated_at = _utcnow()
         if result_vmid is not None:
             task.result_vmid = result_vmid
+        if vm_uuid is not None:
+            task.vm_uuid = vm_uuid
         if result_ip_address is not None:
             task.result_ip_address = result_ip_address
         append_task_log(task, message)

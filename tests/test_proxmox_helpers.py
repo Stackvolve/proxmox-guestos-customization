@@ -1,3 +1,5 @@
+import types
+
 import pytest
 
 import app.proxmox as pm
@@ -432,7 +434,8 @@ def test_clone_vm_retries_on_vmid_collision(monkeypatch):
 
     class _Config:
         def get(self):
-            return {'net0': 'virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0', 'ostype': 'win11'}
+            return {'net0': 'virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0', 'ostype': 'win11',
+                    'smbios1': 'uuid=AAAA-1'}
 
         def post(self, **kwargs):
             return None
@@ -494,7 +497,7 @@ def test_clone_vm_retries_on_vmid_collision(monkeypatch):
     monkeypatch.setattr(pm.time, 'sleep', lambda *_a, **_k: None)
 
     result = pm.clone_vm(127, 'VDI-001', 2, 4096, 'vmbr0', None)
-    assert result['vmid'] == 125
+    assert result == {'vmid': 125, 'uuid': 'aaaa-1'}
     assert calls['clone'] == 2
     assert calls['nextid'] == 2
 
@@ -536,3 +539,28 @@ def test_get_network_bridges_dedupes_iface_across_nodes(monkeypatch):
     bridges = pm.get_network_bridges()
     ifaces = [b['iface'] for b in bridges]
     assert ifaces == ['vmbr0', 'vmbr1', 'vnet-lab']
+
+
+@pytest.mark.parametrize('config, vm_uuid, same', [
+    ({'smbios1': 'uuid=AAAA-1,sku=x'}, 'aaaa-1', True),
+    ({'smbios1': 'uuid=bbbb-2'}, 'aaaa-1', False),
+    ({}, 'aaaa-1', False),
+    ({}, '', False),
+    ({'smbios1': 'uuid=aaaa-1'}, None, False),
+    (RuntimeError('no answer'), 'aaaa-1', False),
+])
+def test_is_same_vm_needs_proof(monkeypatch, config, vm_uuid, same):
+    def read():
+        if isinstance(config, Exception):
+            raise config
+        return config
+    vm = types.SimpleNamespace(config=types.SimpleNamespace(get=read))
+    node = types.SimpleNamespace(qemu=lambda vmid: vm)
+    monkeypatch.setattr(pm, '_get_vm_node', lambda vmid: 'pve')
+    monkeypatch.setattr(pm, 'get_proxmox_api', lambda: types.SimpleNamespace(nodes=lambda n: node))
+    assert pm.is_same_vm(901, vm_uuid) is same
+
+
+def test_is_same_vm_is_false_for_a_deleted_vm(monkeypatch):
+    monkeypatch.setattr(pm, '_get_vm_node', lambda vmid: None)
+    assert pm.is_same_vm(901, 'aaaa-1') is False

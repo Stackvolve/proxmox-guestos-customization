@@ -19,7 +19,7 @@ from flask import current_app
 
 from app import app, celery, db, job_locks
 from app.models import BatchRequest, Task, _utcnow
-from app.task_progress import append_task_log
+from app.task_progress import append_task_log, log_clone_left_alone
 
 _INFLIGHT = frozenset({'PENDING', 'STARTED', 'PROGRESS'})
 _TERMINAL = frozenset({'SUCCESS', 'FAILURE', 'CANCELLED', 'REJECTED'})
@@ -141,7 +141,7 @@ def _close_as_stale(tasks, msg):
         if task.batch_id:
             batch_ids.add(task.batch_id)
         if task.result_vmid:
-            clones.append((task.result_vmid, task.hostname, task.remote_id))
+            clones.append(task)
     db.session.commit()
 
     for batch_id in batch_ids:
@@ -149,16 +149,20 @@ def _close_as_stale(tasks, msg):
 
     if clones:
         try:
-            from app.proxmox import mark_vm_customization_failed, use_pve_override
+            from app.proxmox import is_same_vm, mark_vm_customization_failed, use_pve_override
             from app.remotes import attach_pve_override
         except Exception:  # noqa: BLE001
             app.logger.warning('Stale reaper: could not import Proxmox helpers')
         else:
-            for vmid, hostname, remote_id in clones:
+            for task in clones:
+                vmid = task.result_vmid
                 try:
-                    override = attach_pve_override({'remote_id': remote_id or ''})
+                    override = attach_pve_override({'remote_id': task.remote_id or ''})
                     with use_pve_override(override):
-                        mark_vm_customization_failed(vmid, hostname=hostname)
+                        if not is_same_vm(vmid, task.vm_uuid):
+                            log_clone_left_alone(task, vmid)
+                            continue
+                        mark_vm_customization_failed(vmid, hostname=task.hostname)
                 except Exception as e:  # noqa: BLE001
                     app.logger.warning(
                         'Stale reaper: mark failed for VM %s: %s', vmid, e

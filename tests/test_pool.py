@@ -392,5 +392,45 @@ def test_worker_clones_into_the_pool(app, pve, monkeypatch, path, task_name, poo
     assert seen['pool'] == pool
 
 
+@pytest.mark.parametrize('same', [True, False])
+@pytest.mark.parametrize('path, task_name', [
+    (WINDOWS, 'sysprep_workflow_task'),
+    (LINUX, 'linux_cloudinit_workflow_task'),
+    (APPLIANCE, 'appliance_workflow_task'),
+])
+@pytest.mark.parametrize('cancelled', [True, False])
+def test_worker_only_touches_the_vm_it_cloned(app, pve, monkeypatch, path, task_name, same, cancelled):
+    """The number of a deleted clone may belong to another VM when the job ends."""
+    import app.celery_app as ca
+
+    task_id = str(uuid.uuid4())
+    touched, checked = [], []
+
+    def _next_step(*_args, **_kwargs):
+        if cancelled:
+            db.session.get(Task, task_id).status = 'CANCELLED'
+            db.session.commit()
+        raise RuntimeError('the clone is gone')
+
+    monkeypatch.setattr(ca, 'load_task_secrets', lambda *a, **k: None)
+    monkeypatch.setattr(ca, 'clone_vm', lambda *a, **k: {'vmid': NEW_VMID, 'uuid': 'aaaa-1'})
+    monkeypatch.setattr(ca, 'set_lifecycle_tag', _next_step)
+    monkeypatch.setattr(ca, 'is_same_vm', lambda *a: checked.append(a) or same)
+    monkeypatch.setattr(ca, 'mark_vm_customization_failed',
+                        lambda vmid, hostname=None: touched.append('mark') or (True, ''))
+    monkeypatch.setattr(ca, 'power_off_vm', lambda vmid: touched.append('stop'))
+    with app.app_context():
+        db.session.add(Task(id=task_id, name='job', description='test', vm_uuid='from the request'))
+        db.session.commit()
+    getattr(ca, task_name).run(task_id, _body(path, administrator_password='Test-Pw-123!'))
+
+    assert set(checked) == {(NEW_VMID, 'aaaa-1')}
+    assert touched == ((['mark', 'stop'] if cancelled else ['mark']) if same else [])
+    with app.app_context():
+        task = db.session.get(Task, task_id)
+        assert task.status == ('CANCELLED' if cancelled else 'FAILURE')
+        assert ('was not renamed' in task.event_log) is not same
+
+
 def test_version_advertises_pool(client, app):
     assert 'pool' in client.get('/api/version').get_json()['change_contract']['features']

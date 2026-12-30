@@ -25,6 +25,7 @@ from app.proxmox import (
     freeze_linux_cloudinit,
     set_lifecycle_tag,
     mark_vm_customization_failed,
+    is_same_vm,
 )
 from app.disks import prepare_disk_plan
 from app.linux_cloudinit import prepare_linux_payload, clone_nic_list
@@ -36,6 +37,7 @@ from app.util import as_bool as _as_bool
 from app.validators import ValidationError, validate_mac
 from app.task_progress import (
     append_task_log,
+    log_clone_left_alone,
     record_domain_join_method,
     record_host_dc_preflight,
     update_task_progress,
@@ -181,8 +183,8 @@ def _task_cancelled(task_id):
     return bool(task and task.status == 'CANCELLED')
 
 
-def _mark_clone_failed(vmid, hostname=None, data=None, stop=False):
-    """Rename/tag a clone on the correct PVE remote; optionally hard-stop it."""
+def _mark_clone_failed(task, vmid, hostname=None, data=None, stop=False):
+    """Rename/tag a job's clone on the correct PVE remote; optionally hard-stop it."""
     if not vmid:
         return
     try:
@@ -192,6 +194,9 @@ def _mark_clone_failed(vmid, hostname=None, data=None, stop=False):
         override = None
     try:
         with use_pve_override(override):
+            if not is_same_vm(vmid, task.vm_uuid):
+                log_clone_left_alone(task, vmid)
+                return
             ok, detail = mark_vm_customization_failed(vmid, hostname=hostname)
             app.logger.info("Failed customization mark for VM %s: %s (%s)", vmid, ok, detail)
             if stop:
@@ -216,8 +221,8 @@ def _abandon_cancelled_clone(task_id, vmid=None, hostname=None, data=None):
             task.message = 'Cancelled; clone abandoned (tagged failed-customization).'
         append_task_log(task, task.message)
         db.session.commit()
-    if vmid:
-        _mark_clone_failed(vmid, hostname=hostname or (task.hostname if task else None), data=data, stop=True)
+    if task and vmid:
+        _mark_clone_failed(task, vmid, hostname=hostname or task.hostname, data=data, stop=True)
     _finalize_batch_if_done(batch_id)
 
 
@@ -242,7 +247,7 @@ def _fail_sysprep_task(task_id, message, vmid=None, hostname=None, error_code=No
     batch_id = task.batch_id
     db.session.commit()
     if vmid:
-        _mark_clone_failed(vmid, hostname=hostname or task.hostname, data=data, stop=False)
+        _mark_clone_failed(task, vmid, hostname=hostname or task.hostname, data=data, stop=False)
     _finalize_batch_if_done(batch_id)
 
 
@@ -378,6 +383,7 @@ def sysprep_workflow_task(self, task_id, data):
                     25,
                     f"VM cloned successfully. New VMID: {new_vmid}",
                     result_vmid=new_vmid,
+                    vm_uuid=clone_result['uuid'],
                 )
 
                 if data.get('manage_disks'):
@@ -867,6 +873,7 @@ def linux_cloudinit_workflow_task(self, task_id, data):
                     30,
                     f"VM cloned successfully. New VMID: {new_vmid}",
                     result_vmid=new_vmid,
+                    vm_uuid=clone_result['uuid'],
                 )
 
                 if data.get('manage_disks') and data.get('disks'):
@@ -1128,6 +1135,7 @@ def appliance_workflow_task(self, task_id, data):
                     40,
                     f"Firewall cloned. New VMID: {new_vmid}",
                     result_vmid=new_vmid,
+                    vm_uuid=clone_result['uuid'],
                 )
                 if _task_cancelled(task_id):
                     _abandon_cancelled_clone(task_id, vmid=new_vmid, hostname=hostname, data=data)

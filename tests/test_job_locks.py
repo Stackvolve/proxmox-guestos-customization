@@ -29,6 +29,7 @@ def ledger(app, tmp_path, monkeypatch):
     marked = []
     monkeypatch.setattr('app.proxmox.mark_vm_customization_failed',
                         lambda vmid, hostname=None: marked.append(vmid) or (True, ''))
+    monkeypatch.setattr('app.proxmox.is_same_vm', lambda vmid, vm_uuid: vm_uuid == 'mine')
     with app.app_context():
         yield types.SimpleNamespace(marked=marked, dir=tmp_path / 'job-locks')
         for step in list(job_locks._held.values()):
@@ -62,7 +63,7 @@ def _files(ledger):
 
 def test_lost_job_is_closed_as_stale_and_its_clone_tagged(ledger):
     db.session.add(BatchRequest(id='b', request_id='rq', status='RUNNING', total_items=1))
-    _job('lost', progress=98, result_vmid=901, batch_id='b')
+    _job('lost', progress=98, result_vmid=901, vm_uuid='mine', batch_id='b')
     _abandon('lost')
 
     assert [r['task_id'] for r in task_janitor.close_lost_tasks()] == ['lost']
@@ -76,6 +77,14 @@ def test_lost_job_is_closed_as_stale_and_its_clone_tagged(ledger):
     assert ledger.marked == [901]
     assert _files(ledger) == []
     assert task_janitor.close_lost_tasks() == []
+
+
+def test_lost_job_does_not_touch_another_vm_that_got_the_number(ledger):
+    _job('lost', result_vmid=901, vm_uuid='deleted clone')
+    _abandon('lost')
+    task_janitor.close_lost_tasks()
+    assert _status('lost') == 'FAILURE' and ledger.marked == []
+    assert 'VM 901 was not renamed' in db.session.get(Task, 'lost').event_log
 
 
 def test_killed_process_frees_its_lock_and_a_living_one_keeps_it(ledger):

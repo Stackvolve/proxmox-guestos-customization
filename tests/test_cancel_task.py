@@ -20,6 +20,7 @@ def pve(app, monkeypatch):
     monkeypatch.setattr(routes, 'mark_vm_customization_failed',
                         lambda vmid, hostname=None: calls.append(('mark', vmid, hostname)))
     monkeypatch.setattr(routes, 'power_off_vm', lambda vmid: calls.append(('stop', vmid)))
+    monkeypatch.setattr(routes, 'is_same_vm', lambda vmid, vm_uuid: vm_uuid == 'mine')
     monkeypatch.setattr('app.proxmox.delete_vm', lambda *a, **k: calls.append(('delete',)))
     return calls
 
@@ -51,7 +52,7 @@ def _page_csrf(html):
 
 @pytest.mark.parametrize('status', ['PENDING', 'STARTED', 'PROGRESS'])
 def test_cancel_marks_tags_and_stops_but_never_deletes(client, pve, status):
-    _add(_task('t1', status, result_vmid=901, hostname='web01'))
+    _add(_task('t1', status, result_vmid=901, vm_uuid='mine', hostname='web01'))
     resp = client.post('/api/tasks/t1/cancel', headers=TOKEN)
     assert resp.status_code == 200
     assert resp.get_json() == {'task_id': 't1', 'status': 'CANCELLED', 'result_vmid': 901}
@@ -71,9 +72,19 @@ def test_cancel_works_when_proxmox_does_not(client, pve, monkeypatch):
     def down(*_a, **_k):
         raise RuntimeError('no connection')
     monkeypatch.setattr(routes, 'mark_vm_customization_failed', down)
-    _add(_task('t1', result_vmid=901))
+    _add(_task('t1', result_vmid=901, vm_uuid='mine'))
     assert client.post('/api/tasks/t1/cancel', headers=TOKEN).status_code == 200
     assert _get(Task, 't1').status == 'CANCELLED'
+
+
+@pytest.mark.parametrize('path', ['/api/tasks/t1/cancel', '/api/batches/b/cancel'])
+def test_another_vm_that_got_the_number_is_not_touched(client, pve, path):
+    _add(BatchRequest(id='b', request_id='rq', status='RUNNING', total_items=2),
+         _task('t1', batch_id='b', result_vmid=901, vm_uuid='deleted clone'))
+    assert client.post(path, headers=TOKEN).status_code == 200
+    task = _get(Task, 't1')
+    assert task.status == 'CANCELLED' and pve == []
+    assert 'VM 901 was not renamed, tagged or stopped' in task.event_log
 
 
 @pytest.mark.parametrize('status', ['SUCCESS', 'FAILURE', 'CANCELLED', 'REJECTED'])

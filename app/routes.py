@@ -13,13 +13,14 @@ from app.proxmox import (
     is_proxmox_template,
     use_pve_override,
     classify_windows_guest_family,
+    is_same_vm,
     mark_vm_customization_failed,
     power_off_vm,
     inventory_vm_disks,
 )
 from app.celery_app import sysprep_workflow_task, linux_cloudinit_workflow_task, appliance_workflow_task
 from app.models import Task, BatchRequest, CustomizationSpec
-from app.task_progress import append_task_log
+from app.task_progress import append_task_log, log_clone_left_alone
 from app.specs import resolve_spec_from_request, sanitize_spec_payload
 from app.windows_identity import (
     WINDOWS_TIMEZONES,
@@ -1918,6 +1919,9 @@ def _stop_cancelled_clones(tasks):
         try:
             override = attach_pve_override({'remote_id': task.remote_id or ''})
             with use_pve_override(override):
+                if not is_same_vm(task.result_vmid, task.vm_uuid):
+                    log_clone_left_alone(task, task.result_vmid)
+                    continue
                 mark_vm_customization_failed(task.result_vmid, hostname=task.hostname)
                 try:
                     power_off_vm(task.result_vmid)

@@ -228,6 +228,12 @@ Failed jobs **do not** auto-delete the clone. GuestOS:
 
 Find them in PVE by tag `failed-customization` or name prefix `failed-`. Inspect, then delete manually when done.
 
+Proxmox gives the number of a deleted VM to the next new one. So GuestOS keeps
+the SMBIOS UUID of each clone, and renames, tags or stops a VM only when that
+UUID still matches. If it does not match, or Proxmox does not answer, the VM is
+left alone and the job log says so. This also applies to jobs started by
+2.13.0-rc.5 or older, which did not keep the UUID.
+
 Cancelled jobs (one job or a batch) also tag/stop the clone when a `result_vmid`
 is known — they should not remain as untagged `lifecycle-*` runners.
 
@@ -272,7 +278,7 @@ while the guest may already have `setup.done`. Check:
 2. `GET /api/health` — `checks.clone_worker` and `checks.verify_worker` should be `ok`
 3. Worker logs for the verify task
 
-Non-lifecycle tags (e.g. `uuid:…`, family tags) are preserved.
+Non-lifecycle tags (e.g. family tags) are preserved.
 
 ## Proxmox did not answer (`proxmox_unavailable`)
 
