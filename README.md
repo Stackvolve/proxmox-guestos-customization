@@ -6,7 +6,7 @@
 
 **Current release: [2.12.0](https://github.com/Stackvolve/proxmox-guestos-customization/releases/tag/v2.12.0)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
 
-> **2.13.0-rc.5 — release candidate.** Optional encrypted Windows setup CDs
+> **2.13.0-rc.6 — release candidate.** Optional encrypted Windows setup CDs
 > (`WINDOWS_CD_ENCRYPT`), a copy-paste CLI installer with password or API-token
 > auth, and a `setup.ps1` repair for a stale `C:` Recycle Bin after Sysprep.
 > `cryptography` is pinned at 51.0.1. New since rc.2: the template CD watcher is
@@ -17,8 +17,10 @@
 > `defaultuser0` signed in for 10 minutes when it restarts during its own first
 > start (since 2.12.0). New since rc.4: Windows 10/11 can skip that first start
 > (`WINDOWS_SKIP_OOBE`, off by default), and a build no longer reports success
-> while it is unfinished. This candidate is not `latest`.
-> Pin `GUESTOS_VERSION=2.13.0-rc.5`.
+> while it is unfinished. New since rc.5: one job can be cancelled, a job whose
+> worker is gone closes by itself, and GuestOS renames, tags or stops a VM only
+> while it is still the clone of that job. This candidate is not `latest`.
+> Pin `GUESTOS_VERSION=2.13.0-rc.6`.
 >
 > **2.12.0 — Windows setup is more reliable, and first sign-in stays logged on.**
 > Windows builds put the setup files on a small CD by default once
@@ -177,7 +179,7 @@ That checks Compose v2, pulls the GHCR images, and starts the CLI installer.
 The same bootstrap can be fetched with:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Stackvolve/proxmox-guestos-customization/v2.13.0-rc.5/scripts/get-guestos.sh | bash -s -- --ref v2.13.0-rc.5
+curl -fsSL https://raw.githubusercontent.com/Stackvolve/proxmox-guestos-customization/v2.13.0-rc.6/scripts/get-guestos.sh | bash -s -- --ref v2.13.0-rc.6
 ```
 
 **CLI installer:** `python3 scripts/guestos_install.py` fills `.env`, verifies
@@ -194,7 +196,7 @@ cp .env.example .env
 # Compose HTTPS: GUESTOS_TLS_HOST, BEHIND_REVERSE_PROXY=True; set PRIMARY_BRIDGE to your PVE bridge.
 chmod +x deploy/caddy/gen-selfsigned.sh
 ./deploy/caddy/gen-selfsigned.sh "$GUESTOS_TLS_HOST"   # lab self-signed; use real certs in prod
-export GUESTOS_VERSION=2.13.0-rc.5   # pin this candidate; omit for stable :latest
+export GUESTOS_VERSION=2.13.0-rc.6   # pin this candidate; omit for stable :latest
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 curl -fsS "https://${GUESTOS_TLS_HOST}/api/version"
@@ -258,7 +260,7 @@ when pulling.
 ```bash
 # Connected machine (force amd64 even on Apple Silicon / ARM builders)
 PLATFORM=linux/amd64
-VER=2.13.0-rc.5
+VER=2.13.0-rc.6
 docker pull --platform "$PLATFORM" "ghcr.io/stackvolve/proxmox-guestos-customization:${VER}"
 docker pull --platform "$PLATFORM" redis:7-alpine
 # optional if using Compose Caddy:

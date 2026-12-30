@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: GuestOS machine API
-  version: 2.13.0-rc.5
+  version: 2.13.0-rc.6
   description: |
     Sysprep customize sidecar for Proxmox (template → clone → Sysprep → verify).
     Authenticate with `Authorization: Bearer <token>` or `X-Api-Token`.
@@ -33,7 +33,7 @@ paths:
                 properties:
                   version:
                     type: string
-                    example: '2.13.0-rc.5'
+                    example: '2.13.0-rc.6'
                     description: GuestOS application version (VERSION file)
                   edition:
                     type: string
@@ -139,7 +139,8 @@ paths:
         Sets the job to CANCELLED at once, also when its worker is gone. A worker
         that still runs the job stops at its next check, which can take some
         minutes. No VM is deleted: a clone that is already known is renamed to
-        failed-<hostname>, tagged failed-customization and stopped (best effort;
+        failed-<hostname>, tagged failed-customization and stopped (only if its
+        SMBIOS UUID shows that it is still the clone of this job; best effort,
         the job is cancelled even when Proxmox does not answer). Needs the
         permission task.cancel. Browser sessions must send X-CSRFToken.
       security:
