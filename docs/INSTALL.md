@@ -340,11 +340,11 @@ want, the same script can be fetched without a prior clone:
 curl -fsSL https://raw.githubusercontent.com/Stackvolve/proxmox-guestos-customization/<ref>/scripts/get-guestos.sh | bash -s -- --ref <ref>
 ```
 
-Replace `<ref>` with a release tag such as `v2.13.0-rc.6`. A 404 means
+Replace `<ref>` with a release tag such as `v2.13.0`. A 404 means
 that ref does not contain the file yet. Until then, clone or copy the repo
 and run the local script.
 
-Useful flags: `--dir /opt/guestos`, `--ref v2.13.0-rc.6`, `--build` (local
+Useful flags: `--dir /opt/guestos`, `--ref v2.13.0`, `--build` (local
 Dockerfile instead of GHCR), `--skip-pull`. Extra arguments after `--` go to
 `scripts/guestos_install.py`.
 
@@ -425,7 +425,7 @@ Minimum production-oriented settings:
 | `WINDOWS_FILES_STORAGE` | Recommended for Windows. Proxmox ISO storage for those CDs. Empty (default) turns the option off |
 | `WINDOWS_AGENT_PIN` | Optional, off by default. Keep the guest agent on CPU 0 so replies are not lost with more than two CPUs. See [WINDOWS_TEMPLATE.md](WINDOWS_TEMPLATE.md#guest-agent-on-one-cpu) |
 | `WINDOWS_CD_ENCRYPT` | Optional, off by default. Encrypt the setup CD and put the one-time key in SMBIOS `sku`. See [Windows setup files on a CD](#windows-setup-files-on-a-cd) |
-| `WINDOWS_SKIP_OOBE` | Optional, off by default. Skip Windows' own first start on Windows 10/11 clones. See [WINDOWS_TEMPLATE.md](WINDOWS_TEMPLATE.md#windows-1011-first-start) |
+| `WINDOWS_SKIP_OOBE` | On by default. Skip Windows' own first start on Windows 10/11 clones; `false` lets it run. Microsoft advises against this setting. See [WINDOWS_TEMPLATE.md](WINDOWS_TEMPLATE.md#windows-1011-first-start) |
 | `BEHIND_REVERSE_PROXY` | **`True`** (Compose Caddy, or your own TLS proxy) |
 | `GUESTOS_TLS_HOST` | Public DNS name operators type in the browser |
 | `GUESTOS_API_TOKEN` | Long random; shared only with PDM `guestos.cfg` |
@@ -450,7 +450,7 @@ Compose **v2** required (see [Packages / tools](#packages--tools-guestos-host)).
 **Preferred — pull from GHCR** (image published on each `v*` release):
 
 ```bash
-export GUESTOS_VERSION=2.13.0-rc.6   # pin this candidate; stable remains 2.12.0 / :latest
+export GUESTOS_VERSION=2.13.0   # or omit for :latest
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
 # Podman: podman compose -f docker-compose.yml -f docker-compose.ghcr.yml …

@@ -3,7 +3,7 @@
 **Audience:** operators and reviewers comparing Stackvolve GuestOS customization to
 vSphere Guest Customization Specifications.
 
-**GuestOS baseline:** 2.13.0-rc.6
+**GuestOS baseline:** 2.13.0
 (SYSTEM scheduled task `GuestOS-Setup`; no AutoLogon; host DC preflight
 advisory; in-clone cred probe is the hard gate; admit requires a real `OU=…`
 Target OU when LDAP is reachable; Windows setup files can travel on a CD;
@@ -115,7 +115,7 @@ vCenter can apply a saved Spec during clone or deploy, or later. GuestOS customi
 | Domain join failure semantics | Customization typically **fails** | Guest is left usable (`setup.done` + `domain-join-failed`); **job is `FAILURE`** with WARNING text in the message | **Parity** (job fails); **Different** (guest not stuck mid-setup) |
 | In-place customize of running prod VM | Generally clone/deploy oriented | Explicitly **disabled** for Sysprep | **Parity** (safe default) |
 
-Lab coverage for the current 2.12.0 line is in [VALIDATED_MATRIX.md](VALIDATED_MATRIX.md). Current-build DHCP+AD is confirmed for Win11, Server 2019, and Server 2025. Not re-run on that build: static IP, bulk, Windows multi-NIC, and a real `OU=…` with a least-privilege join account ([SMOKE_BACKLOG.md](SMOKE_BACKLOG.md) `addcomputer-real-ou-least-privilege`). Encrypt CD starts are lab-checked on Server 2019 and Server 2025 on this branch; Win11 and Server 2022 encrypt smokes remain optional backlog rows.
+Lab coverage for the 2.12 and 2.13 lines is in [VALIDATED_MATRIX.md](VALIDATED_MATRIX.md). Current-build DHCP+AD is confirmed for Win11, Server 2019, and Server 2025. 2.13.0-rc.6 added Win11 (single and bulk) and Server 2022 into a real `OU=…` with a least-privilege join account. Not re-run: static IP and Windows multi-NIC ([SMOKE_BACKLOG.md](SMOKE_BACKLOG.md)). Encrypted setup CDs are lab-checked on Win11, Server 2019, Server 2022, and Server 2025.
 
 ### 3.2 AD join check timeline (source + severity)
 
