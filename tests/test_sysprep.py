@@ -8,6 +8,7 @@ PowerShell script.
 import base64
 import json
 import re
+import runpy
 import shutil
 import subprocess
 from pathlib import Path
@@ -764,6 +765,15 @@ def test_unattend_skips_oobe_only_when_asked():
         **usual, 'SkipMachineOOBE': 'true', 'SkipUserOOBE': 'true'}
 
 
+@pytest.mark.parametrize('value, skip', [(None, True), ('', True), ('true', True), ('false', False)])
+def test_oobe_is_skipped_unless_turned_off(monkeypatch, value, skip):
+    if value is None:
+        monkeypatch.delenv('WINDOWS_SKIP_OOBE', raising=False)
+    else:
+        monkeypatch.setenv('WINDOWS_SKIP_OOBE', value)
+    assert runpy.run_path('config.py')['WINDOWS_SKIP_OOBE'] is skip
+
+
 @pytest.mark.parametrize('setting, edition, template, skip', [
     (False, ('Enterprise', 'Microsoft Windows 11 Enterprise', 26200), ('win11', '', 'win11'), False),
     (True, ('Enterprise', 'Microsoft Windows 11 Enterprise', 26200), ('any', '', 'win11'), True),
@@ -776,6 +786,8 @@ def test_unattend_skips_oobe_only_when_asked():
     (True, None, ('any', 'windows11', 'win10'), True),
     (True, None, ('any', '', 'win11'), False),
     (True, ('', '', 0), ('any', 'windowsserver2025', 'win11'), False),
+    # Nothing can be read: the build goes on, without the skip.
+    (True, None, None, False),
 ])
 def test_oobe_is_skipped_on_windows_10_and_11_only(monkeypatch, setting, edition, template, skip):
     def read(_vmid):
@@ -784,7 +796,12 @@ def test_oobe_is_skipped_on_windows_10_and_11_only(monkeypatch, setting, edition
         return edition
     monkeypatch.setitem(flask_app.config, 'WINDOWS_SKIP_OOBE', setting)
     monkeypatch.setattr('app.sysprep_render._read_guest_windows_edition', read)
-    monkeypatch.setattr('app.proxmox._template_name_tags', lambda _vmid: template)
+
+    def name_tags(_vmid):
+        if template is None:
+            raise RuntimeError('Proxmox gone')
+        return template
+    monkeypatch.setattr('app.proxmox._template_name_tags', name_tags)
     data = {'template_vmid': 121, 'skip_oobe': 'true'}  # a request field does not win
     with flask_app.app_context():
         assert _decide_skip_oobe(data, 116) is skip

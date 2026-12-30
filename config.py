@@ -237,8 +237,9 @@ WINDOWS_CD_ENCRYPT = _env_bool('WINDOWS_CD_ENCRYPT', False)
 # answering its pages in advance. That app can crash and leave the VM at "Why did my
 # PC restart?". Microsoft advises against the answer-file setting behind this and may
 # drop it, so GuestOS checks after every build that the first start is complete.
-# Off by default until it has been tested on more Windows versions. Not for Server.
-WINDOWS_SKIP_OOBE = _env_bool('WINDOWS_SKIP_OOBE', False)
+# On by default, also when the line in .env is empty; false lets that app run.
+# Never applies to Server.
+WINDOWS_SKIP_OOBE = not os.environ.get('WINDOWS_SKIP_OOBE') or _env_bool('WINDOWS_SKIP_OOBE')
 
 # Lab/smoke only: honor request fast_waits=true. Off by default in production.
 ALLOW_FAST_WAITS = _env_bool('ALLOW_FAST_WAITS', False)

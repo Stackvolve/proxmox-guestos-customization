@@ -138,18 +138,20 @@ If a job fails mid-flight, the clone may remain on the cluster — see
 ## Windows 10/11 first start
 
 After Sysprep, Windows 10/11 runs its own first-start app (OOBE), the one that asks
-for a language and an account on a new PC. By default GuestOS answers its pages in
-advance, which is the way
-[Microsoft recommends](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/automate-oobe).
-The app still runs, in a temporary `defaultuser0` session, and it can crash: Windows
-then restarts by itself and the console stays at “Why did my PC restart?”. We saw
-this once in our lab with Windows 11 25H2 (2026-12-30). The cause inside Windows is
-not known.
+for a language and an account on a new PC. That app can crash: Windows then restarts
+by itself and the console stays at “Why did my PC restart?”. We saw this once in our
+lab with Windows 11 25H2 (2026-12-30). The cause inside Windows is not known.
 
-`WINDOWS_SKIP_OOBE=true` adds `SkipMachineOOBE` and `SkipUserOOBE` to the answer file
-of Windows 10/11 clones, to skip that app. Windows Server is never changed.
-It is **off by default** and not yet proven on many builds. Microsoft advises
-against `SkipMachineOOBE` and may drop it in a later Windows version.
+So GuestOS **skips that app by default** since 2.13.0: it adds `SkipMachineOOBE` and
+`SkipUserOOBE` to the answer file of Windows 10/11 clones. Windows Server is never
+changed. Eight of eight Windows 11 lab builds were clean this way
+([VALIDATED_MATRIX.md](VALIDATED_MATRIX.md)); Windows 10 has not been run in our lab.
+
+**Microsoft advises against `SkipMachineOOBE`** and may drop it in a later Windows
+version. GuestOS still answers the pages of the app in advance, the way
+[Microsoft recommends](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/automate-oobe),
+so a Windows that ignores the setting runs the app as before. To always run it that
+way, set `WINDOWS_SKIP_OOBE=false` in `.env` and recreate the containers.
 
 With either way, a build only ends with SUCCESS when Windows reports its first start
 as complete (`ImageState=IMAGE_STATE_COMPLETE`, no OOBE or setup in progress). If it

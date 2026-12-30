@@ -58,13 +58,16 @@ DC/DNS `192.168.124.191`, domain `lab.test`.
 | `130` Server 2022, tag `windowsserver2022` | Encrypted setup CD, AD join into `OU=GuestOS-Test`, Domain Admin, 2 cores / 4 GiB, GuestOS 2.13.0-rc.3 set up by the suite installer | OK 2026-12-30, VMID **116**, 6:59. One-time key and CD gone afterwards, no files through the guest agent. |
 | `121` Win11 25H2, tag `windows11` | Bulk of two, encrypted setup CD, AD join into `OU=GuestOS-Test`, Domain Admin, 2 cores / 4 GiB, same GuestOS | OK 2026-12-30, VMIDs **117** and **118**, but 26:17: `defaultuser0` stayed signed in for 10 min (`win11-oobe-restart` in [SMOKE_BACKLOG.md](SMOKE_BACKLOG.md)). |
 | `121` Win11 25H2, tag `windows11` | Encrypted setup CD, AD join into `OU=GuestOS-Test`, Domain Admin, 4 cores / 4 GiB, GuestOS 2.13.0-rc.4 | OK 2026-12-30, VMID **116**, 12:57. Nobody signed in, no automatic sign-in, `defaultuser0` and `GuestOSOobe` gone; no desktop seen during the build. |
+| `127` Win11, tag `windows11` (UEFI, TPM 2.0, VirtIO SCSI) | Windows' own first start skipped (`WINDOWS_SKIP_OOBE`), encrypted setup CD, AD join into `OU=GuestOS-Test`, join account with rights on that OU only, 4 cores / 4 GiB, GuestOS 2.13.0-rc.6 | OK 2026-12-30, 3 of 3: 9:40, 9:34, 8:40. First start complete, nobody signed in. |
+| `127` Win11, tag `windows11` | The same as a bulk of two, 2 cores / 4 GiB each | OK 2026-12-30, both, 10:11. |
+| `121` Win11 25H2, tag `windows11` (SeaBIOS, SATA, restart pending) | The same as the single builds from `127` | OK 2026-12-30, 3 of 3: 11:47, 11:56, 13:17. This is the template of the crash on 2.13.0-rc.4 (`win11-oobe-recovery` in [SMOKE_BACKLOG.md](SMOKE_BACKLOG.md)). |
+| `130` Server 2022, tag `windowsserver2022` | Encrypted setup CD, same OU and join account, 2 cores / 4 GiB, GuestOS 2.13.0-rc.6 with `WINDOWS_SKIP_OOBE` on (not used for Server) | OK 2026-12-30, 7:09. With an account that may not upload the CD, the build stopped as intended (3:40). |
 | `130` Server 2022 | Encrypted setup CD refused by Proxmox (account without `Datastore.AllocateTemplate`), GuestOS 2.13.0-rc.4 | OK 2026-12-30, VMID **116**, 3:36: the build stopped with `setup_cd_encrypted`, and no setup files, key or CD were left. |
 | `130` Server 2022, tag `windowsserver2022` | Workgroup, DHCP, 2 cores / 4 GiB | OK, 7 runs (2 lab-side failures: a PVE permission error, a stale worker); 6:36 with the first-boot trigger change (was 7:45). |
 | `137` Ubuntu cloud image, tag `guestos-linux` | cloud-init, DHCP | OK, 6 runs, 1–3 min. |
 
-Not re-run on the current build: static IP, ODJ, bulk, Server 2025 Datacenter
-Eval, a real `OU=…` with a least-privilege join account (open items in
-[SMOKE_BACKLOG.md](SMOKE_BACKLOG.md)).
+Not re-run on the current build: static IP, ODJ, Server 2025 Datacenter Eval
+(open items in [SMOKE_BACKLOG.md](SMOKE_BACKLOG.md)).
 
 ## Lab-validated Linux (maintainer)
 
