@@ -79,6 +79,11 @@
                 <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
                 <HideLocalAccountScreen>true</HideLocalAccountScreen>
                 <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
+                {# WINDOWS_SKIP_OOBE, Windows 10/11 only. Deprecated by Microsoft. #}
+                {% if skip_oobe %}
+                <SkipMachineOOBE>true</SkipMachineOOBE>
+                <SkipUserOOBE>true</SkipUserOOBE>
+                {% endif %}
             </OOBE>
             <UserAccounts>
                 <AdministratorPassword>

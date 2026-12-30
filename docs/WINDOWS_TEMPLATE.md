@@ -128,11 +128,32 @@ pagefile/data when needed, or reuses existing non-boot disks via the planner
    Windows to finish OOBE and for the OOBE session to end, then does network /
    template account cleanup / optional domain join / disk letters and leaves
    the login screen.
-5. Verify durable setup markers, expected hostname/IP and, for a domain join,
-   the guest's secure channel to a DC before marking SUCCESS.
+5. Verify durable setup markers, expected hostname/IP, for a domain join the
+   guest's secure channel to a DC, and that Windows finished its own first start,
+   before marking SUCCESS.
 
 If a job fails mid-flight, the clone may remain on the cluster — see
 [FAILURE_RUNBOOK.md](FAILURE_RUNBOOK.md).
+
+## Windows 10/11 first start
+
+After Sysprep, Windows 10/11 runs its own first-start app (OOBE), the one that asks
+for a language and an account on a new PC. By default GuestOS answers its pages in
+advance, which is the way
+[Microsoft recommends](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/automate-oobe).
+The app still runs, in a temporary `defaultuser0` session, and it can crash: Windows
+then restarts by itself and the console stays at “Why did my PC restart?”. We saw
+this once in our lab with Windows 11 25H2 (2026-12-30). The cause inside Windows is
+not known.
+
+`WINDOWS_SKIP_OOBE=true` adds `SkipMachineOOBE` and `SkipUserOOBE` to the answer file
+of Windows 10/11 clones, to skip that app. Windows Server is never changed.
+It is **off by default** and not yet proven on many builds. Microsoft advises
+against `SkipMachineOOBE` and may drop it in a later Windows version.
+
+With either way, a build only ends with SUCCESS when Windows reports its first start
+as complete (`ImageState=IMAGE_STATE_COMPLETE`, no OOBE or setup in progress). If it
+does not, the job fails with “Windows did not finish its first start”.
 
 ## Guest agent on one CPU
 

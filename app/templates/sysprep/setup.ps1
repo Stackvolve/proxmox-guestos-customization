@@ -787,17 +787,31 @@ function Test-GuestOsOobeComplete {
         return $true  # keys unreadable: do not block setup on it
     }
 }
-function Wait-GuestOsOobeComplete([int]$TimeoutSeconds = 900) {
+function Test-GuestOsOobeRecovery {
+    # Windows sets this when its first-start app failed and it restarted by itself. The
+    # console then shows "Why did my PC restart?" and waits for somebody to click.
+    try {
+        $oobe = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE' -ErrorAction Stop
+        return ([int]$oobe.RecoveryOOBEEnabled -eq 1)
+    } catch {
+        return $false
+    }
+}
+function Wait-GuestOsOobeComplete([int]$TimeoutSeconds = 900, [int]$RecoverySeconds = 300) {
+    # Fails the build when OOBE does not finish: going on would report success for a
+    # VM whose console still shows a first-start page.
     # Stopwatch, not Get-Date: the guest clock is often corrected during OOBE.
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $n = 0
     while (-not (Test-GuestOsOobeComplete)) {
-        if ($sw.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-            Write-Output "setup.ps1: OOBE still in progress after ${TimeoutSeconds}s; continuing anyway."
-            return
+        $st = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State' -ErrorAction SilentlyContinue).ImageState
+        $recovery = Test-GuestOsOobeRecovery
+        $limit = if ($recovery) { $RecoverySeconds } else { $TimeoutSeconds }
+        if ($sw.Elapsed.TotalSeconds -ge $limit) {
+            $page = if ($recovery) { ', recovery page "Why did my PC restart?"' } else { '' }
+            throw "Windows did not finish its first start (OOBE) within ${limit}s: ImageState=$st$page"
         }
         if (($n % 6) -eq 0) {
-            $st = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State' -ErrorAction SilentlyContinue).ImageState
             Write-Output "setup.ps1: waiting for Windows OOBE to finish (ImageState=$st, $([int]$sw.Elapsed.TotalSeconds)s)..."
         }
         $n++

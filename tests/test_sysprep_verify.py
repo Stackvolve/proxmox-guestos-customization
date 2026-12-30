@@ -1,5 +1,7 @@
 """Tests for post-sysprep verification messaging (no hang on missing DHCP)."""
 
+import pytest
+
 import app.celery_app as ca
 import app.sysprep_verify as sv
 
@@ -441,3 +443,72 @@ def test_verify_secure_channel_unknown_does_not_fail(monkeypatch):
         124, 'WIn11ADTest', expected_domain='lab.test', timeout=30)
     assert ok is True
     assert 'secure channel unknown' in summary
+
+
+# --- Windows' own first start --------------------------------------------------
+
+_LEASE = {'result': [{'ip-addresses': [{'ip-address-type': 'ipv4', 'ip-address': '10.0.0.9'}]}]}
+
+
+def _registry(image='IMAGE_STATE_COMPLETE', oobe='0x0', setup='0x0'):
+    return (
+        '\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\State\r\n'
+        f'    ImageState    REG_SZ    {image}\r\n\r\n'
+        '\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\Setup\r\n'
+        '    CmdLine    REG_SZ    \r\n'
+        f'    OOBEInProgress    REG_DWORD    {oobe}\r\n'
+        f'    SystemSetupInProgress    REG_DWORD    {setup}\r\n'
+        'HKEY_LOCAL_MACHINE\\SYSTEM\\Setup\\MoSetup\r\n'
+    )
+
+
+def _verify_first_start(monkeypatch, *answers, marker=('done', 'ok')):
+    """Verify a guest that gives these answers in turn; the last one repeats."""
+    answers, asked = list(answers), []
+
+    def run(_vmid, cmd, **_kw):
+        if 'ImageState' not in cmd:
+            return 'LABTEST01\n'
+        asked.append(cmd)
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    _patch_verify_deps(monkeypatch, _LEASE, cmd_fn=run, marker=marker)
+    return (*ca._verify_sysprep_result(116, 'LABTEST01', timeout=15), len(asked))
+
+
+def test_verify_reports_a_complete_first_start(monkeypatch):
+    summary, ok, asked = _verify_first_start(monkeypatch, _registry())
+    assert ok is True and asked == 1
+    assert summary.endswith('first start complete')
+
+
+@pytest.mark.parametrize('state, said', [
+    (_registry('IMAGE_STATE_UNDEPLOYABLE', '0x1', '0x1'),
+     'ImageState=IMAGE_STATE_UNDEPLOYABLE, OOBEInProgress, SystemSetupInProgress'),
+    (_registry(oobe='0x1'), 'ImageState=IMAGE_STATE_COMPLETE, OOBEInProgress'),
+])
+def test_verify_fails_when_setup_is_done_but_the_first_start_is_not(monkeypatch, state, said):
+    summary, ok, asked = _verify_first_start(monkeypatch, state)
+    assert ok is False and asked == 4
+    assert f'Windows did not finish its first start ({said})' in summary
+
+
+def test_verify_waits_a_little_for_the_first_start(monkeypatch):
+    _summary, ok, asked = _verify_first_start(monkeypatch, _registry('IMAGE_STATE_UNDEPLOYABLE'), _registry())
+    assert ok is True and asked == 2
+
+
+@pytest.mark.parametrize('answer', ['', RuntimeError('guest agent is not running')])
+def test_verify_does_not_fail_a_build_for_a_lost_answer(monkeypatch, answer):
+    summary, ok, _asked = _verify_first_start(monkeypatch, answer)
+    assert ok is True and 'first start not readable' in summary
+
+
+def test_verify_names_the_first_start_when_setup_never_ended(monkeypatch):
+    summary, ok, _asked = _verify_first_start(
+        monkeypatch, _registry('IMAGE_STATE_UNDEPLOYABLE', '0x1'), marker=(None, None))
+    assert ok is False
+    assert 'setup.done missing' in summary and 'did not finish its first start' in summary
