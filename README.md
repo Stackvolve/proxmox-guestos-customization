@@ -6,11 +6,13 @@
 
 **Current release: [2.13.0](https://github.com/Stackvolve/proxmox-guestos-customization/releases/tag/v2.13.0)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
 
-> **2.14.0-rc.1 — release candidate, for tests.** When an add-on prepares the
+> **2.14.0-rc.2 — release candidate, for tests.** When an add-on prepares the
 > domain join before Sysprep, the join password no longer goes into the VM.
 > `DOMAIN_JOIN_REQUIRE_OFFLINE=true` stops a build instead of using the
-> password (off by default). Without such an add-on nothing changes. This
-> candidate is not `latest`, and the commands below install 2.13.0.
+> password (off by default). Without such an add-on nothing changes. In the
+> Windows form, joining a domain no longer locks DNS and VLAN when no domain
+> profile fills them in. This candidate is not `latest`, and the commands
+> below install 2.13.0.
 >
 > **2.13.0 — Windows 11 builds no longer depend on Windows' own first start.**
 > That app can crash and leave a VM at "Why did my PC restart?". GuestOS now
