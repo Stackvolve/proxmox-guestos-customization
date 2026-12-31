@@ -1045,7 +1045,12 @@ components:
           description: Optional IPv4 default gateway; omit on secondary NICs to avoid competing default routes
         dns_servers:
           type: string
-          description: Comma-separated IPv4/IPv6 DNS list
+          description: >
+            Comma-separated IPv4/IPv6 DNS list. Required with join_domain when this
+            server uses the Offline Domain Join (Enterprise) and the join credentials
+            are in the request: GuestOS finds the domain controller through them. With
+            profile credentials the profile's own dns_servers are used for that. In a
+            bulk request it can be in shared or in every item.
         timezone:
           type: string
           description: Windows Time Zone ID (curated list in UI)

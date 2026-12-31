@@ -244,7 +244,7 @@ def apply_domain_profile_ou_only(data):
     return True, None
 
 
-def resolve_domain_join_from_request(data, apply_network=True):
+def resolve_domain_join_from_request(data, apply_network=True, check_dns=True):
     """Resolve domain-join fields on ``data`` server-side.
 
     When ``apply_network`` is true (single customize), applies network defaults
@@ -255,6 +255,9 @@ def resolve_domain_join_from_request(data, apply_network=True):
     When ``join_domain`` is set and ``use_domain_profile_credentials`` is true
     (the default), credentials and domain name are taken from ``DOMAIN_PROFILES``
     — never from the request body.
+
+    ``check_dns=False`` leaves out the DNS servers an offline join needs, for the shared
+    part of a bulk request whose items all bring their own.
 
     Returns ``(True, None)`` on success, or ``(False, (response, status))`` when
     the named profile is missing.
@@ -303,6 +306,13 @@ def resolve_domain_join_from_request(data, apply_network=True):
     except ValidationError as e:
         msg = str(e)
         return False, _json_field_error(msg, domain_username=msg)
+    if check_dns:
+        try:
+            from app.domain_preflight import check_offline_join_dns
+            check_offline_join_dns(data)
+        except ValidationError as e:
+            msg = str(e)
+            return False, _json_field_error(msg, dns_servers=msg)
     return True, None
 
 
@@ -1692,7 +1702,9 @@ def start_sysprep_bulk_workflow():
             warnings = admit_result
             # Resolve join credentials on shared first (no profile DNS/VLAN fill)
             # so domain preflight can use domain_name when dns_servers is blank.
-            ok, err = resolve_domain_join_from_request(shared, apply_network=False)
+            ok, err = resolve_domain_join_from_request(
+                shared, apply_network=False,
+                check_dns=any(is_blank(item.get('dns_servers')) for item in items))
             if not ok:
                 return err
             try:

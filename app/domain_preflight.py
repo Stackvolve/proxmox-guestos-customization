@@ -71,6 +71,36 @@ def check_offline_join_available(data) -> None:
         )
 
 
+def check_offline_join_dns(data) -> None:
+    """Refuse an offline join when GuestOS has no DNS servers to find the domain controller with.
+
+    Without them the build would clone and customize the VM first, and fail only then.
+    """
+    from app.domain_credentials import credential_dns_servers, uses_profile_credentials
+    from app.extensions import registry
+    from app.validators import validate_dns_servers
+
+    payload = data if isinstance(data, dict) else {}
+    if not _as_bool(payload.get('join_domain'), False) or not registry.offline_join_enabled():
+        return
+    if not uses_profile_credentials(payload):
+        # Says what is wrong with the field, if it is not just empty.
+        if not validate_dns_servers(payload.get('dns_servers'), allow_ipv6=True):
+            raise ValidationError(
+                'DNS servers are required for the Offline Domain Join. '
+                'Enter the IP addresses of your domain controllers.'
+            )
+        return
+    # Typed servers never get the password of a profile, so they do not help here.
+    # The profile can do without them when GuestOS itself resolves the domain.
+    if not credential_dns_servers(payload) and not _collect_join_targets(payload):
+        raise ValidationError(
+            f'The domain profile {(payload.get("domain_profile") or "").strip()!r} has no DNS servers, '
+            'so GuestOS cannot find the domain controller for the Offline Domain Join. '
+            'An administrator must add dns_servers to the profile.'
+        )
+
+
 def check_domain_join_preflight(data, timeout: float = 2.0):
     """Best-effort host reachability check when ``join_domain`` is set.
 

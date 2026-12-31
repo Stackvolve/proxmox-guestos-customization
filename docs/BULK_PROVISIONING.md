@@ -26,7 +26,9 @@ In **New VM with Sysprep** on a **Windows 11** template (`windows11` tag), choos
 
 1. On **Basics**, paste CSV lines (static: `hostname,ip/prefix[,vlan]`; DHCP: `hostname[,vlan]`),
    optional shared gateway (static only), and **optional DNS** (leave blank to use
-   DHCP-provided DNS; set explicitly for AD/DC override). VLAN is per CSV row —
+   DHCP-provided DNS; set explicitly for AD/DC override). With the Offline Domain
+   Join (Enterprise) and typed join credentials, DNS is required, and the Domain step
+   asks for it. VLAN is per CSV row —
    there is no Domain Profile DNS/VLAN shortcut in bulk.
 2. On **Network**, pick the bridge (and skip the single-customize profile DNS/VLAN
    controls — they are hidden in bulk).

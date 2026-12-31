@@ -155,6 +155,16 @@ def test_odj_wording_needs_a_provider(client, monkeypatch, provider, mentions_od
     assert (b'Offline Domain' in html) is mentions_odj
 
 
+@pytest.mark.parametrize('on', [True, False])
+def test_the_domain_step_asks_for_dns_only_for_an_offline_join(client, monkeypatch, on):
+    monkeypatch.setattr('app.routes.get_network_bridges', lambda: [{'iface': 'vmbr0'}])
+    monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    monkeypatch.setattr(registry, '_offline_join', type('P', (), {'name': 'test', 'enabled': lambda self: on})())
+    _login(client)
+    html = client.get('/sysprep_form?template_vmid=100').data
+    assert (b'id="join_dns_servers"' in html) is on
+
+
 def test_registry_ui_defaults():
     reg = Registry()
     assert reg.template_folders == [] and reg.blueprints == [] and reg.nav_items == []

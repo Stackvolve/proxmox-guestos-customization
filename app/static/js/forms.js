@@ -188,6 +188,9 @@
     var testProfileStatus = form.querySelector('#test_domain_profile_status');
     var profileTestGroup = form.querySelector('#domain_profile_test_group');
     var continueNote = form.querySelector('#domain_cred_test_continue_note');
+    // Only there when this server joins offline (see check_offline_join_dns).
+    var joinDnsGroup = form.querySelector('#join_dns_group');
+    var joinDns = form.querySelector('#join_dns_servers');
 
     function isBulkMode() {
       var mode = form.querySelector('#provision_mode');
@@ -290,12 +293,29 @@
       }
     }
 
+    function dnsField() {
+      return form.querySelector(isBulkMode() ? '#bulk_dns_servers' : '#dns_servers');
+    }
+
+    // The DNS field again, next to the credentials: it is required only now, and the
+    // step it belongs to is already behind the user.
+    function showJoinDns() {
+      var source = dnsField();
+      if (!joinDns || !source) return;
+      joinDns.value = source.value;
+      joinDns.readOnly = !!source.readOnly;
+      joinDns.classList.toggle('bg-light', joinDns.readOnly);
+    }
+
     function applyCreds() {
       var joining = joinCb && joinCb.checked;
       var useProfile = !useProfileCb || useProfileCb.checked;
       var bulk = isBulkMode();
       setSectionVisible(credFields, joining && !useProfile);
       setDataRequired(Array.prototype.slice.call(manualCreds), joining && !useProfile);
+      setSectionVisible(joinDnsGroup, joining && !useProfile);
+      setDataRequired([joinDns], joining && !useProfile);
+      showJoinDns();
       setSectionVisible(profileJoinGroup, bulk && joining && useProfile);
       setSectionVisible(profileTestGroup, joining && useProfile);
       if (profileJoinSelect) {
@@ -353,6 +373,19 @@
 
     if (useNetCb) {
       useNetCb.addEventListener('change', function () { netCbTickedByJoin = false; });
+    }
+    if (joinDns) {
+      joinDns.addEventListener('input', function () {
+        var source = dnsField();
+        if (source) source.value = joinDns.value;
+      });
+      [form.querySelector('#dns_servers'), form.querySelector('#bulk_dns_servers')].forEach(function (el) {
+        if (el) el.addEventListener('input', showJoinDns);
+      });
+      // A profile fills in the DNS field without an event of its own.
+      [useNetCb, profileSelect].forEach(function (el) {
+        if (el) el.addEventListener('change', showJoinDns);
+      });
     }
     if (joinCb) joinCb.addEventListener('change', applyJoin);
     if (useProfileCb) useProfileCb.addEventListener('change', applyCreds);
