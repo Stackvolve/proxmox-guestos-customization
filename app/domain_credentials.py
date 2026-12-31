@@ -191,7 +191,7 @@ def classify_ldap_error(exc: BaseException | str) -> tuple[str, str]:
     return 'other', msg
 
 
-def _uses_profile_credentials(data: dict) -> bool:
+def uses_profile_credentials(data: dict) -> bool:
     """True when join secrets come from ``DOMAIN_PROFILES``, not the request."""
     from app.util import as_bool as _as_bool
 
@@ -208,7 +208,7 @@ def credential_dns_servers(data: dict | None) -> list[str]:
     DNS (``data['dns_servers']``) is unchanged and may still come from the form.
     """
     payload = data if isinstance(data, dict) else {}
-    if _uses_profile_credentials(payload):
+    if uses_profile_credentials(payload):
         name = (payload.get('domain_profile') or '').strip()
         profile = {}
         try:
@@ -408,7 +408,7 @@ def host_ldap_bind(
         dns_list = credential_dns_servers(data)
     except ValidationError:
         dns_list = []
-    if not dns_list and not _uses_profile_credentials(data):
+    if not dns_list and not uses_profile_credentials(data):
         return {
             'ok': False,
             'class': 'unreachable',

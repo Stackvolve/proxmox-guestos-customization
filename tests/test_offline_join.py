@@ -335,6 +335,79 @@ def test_start_is_refused_when_only_the_password_could_join(client, app, monkeyp
     assert started == []
 
 
+@pytest.fixture
+def start(client, app, monkeypatch):
+    """Dry-run a start with a domain join; returns the status and the answer."""
+    app.config['API_TOKENS'] = frozenset({'join-token'})
+    for name in ('require_sysprep_template', 'classify_windows_guest_family', 'require_windows_guest'):
+        monkeypatch.setattr(f'app.routes.{name}', lambda vmid, **kw: 'win11')
+    monkeypatch.setattr('app.routes._admit_resource_and_quota', lambda *a, **k: (True, [], 'win11', {}))
+    monkeypatch.setattr('app.routes._admit_domain_directory_checks', lambda data: None)
+    monkeypatch.setattr('app.domain_preflight._tcp_reachable', lambda *a, **k: True)
+    monkeypatch.setitem(app.config, 'DOMAIN_PROFILES', {
+        name: {'domain_name': 'lab.test', 'domain_username': 'join@lab.test', 'domain_password': PASSWORD,
+               'dns_servers': dns} for name, dns in (('Lab', '192.0.2.1'), ('NoDns', ''))})
+
+    def run(items=None, provider=None, **fields):
+        monkeypatch.setattr(registry, '_offline_join', provider or Provider())
+        data = _workflow_data(**{
+            'join_domain': True, 'domain_name': 'lab.test', 'domain_username': 'join@lab.test',
+            'domain_password': PASSWORD, 'use_domain_profile_credentials': False, 'dns_servers': '', **fields})
+        url = '/start_sysprep_workflow'
+        if items:
+            data.pop('hostname')
+            data, url = {'shared': data, 'items': items}, '/start_sysprep_bulk_workflow'
+        resp = client.post(url, json={**data, 'dry_run': True}, headers={'Authorization': 'Bearer join-token'})
+        return resp.status_code, resp.get_json()
+
+    return run
+
+
+@pytest.fixture
+def unresolvable(monkeypatch):
+    def fail(*_a, **_k):
+        raise OSError('no such name')
+
+    monkeypatch.setattr('app.domain_preflight.socket.getaddrinfo', fail)
+
+
+@pytest.mark.parametrize('items', [None, [{'hostname': 'A1'}, {'hostname': 'A2', 'dns_servers': '192.0.2.1'}]])
+def test_offline_join_needs_dns_servers(start, items):
+    # GuestOS may well resolve the name itself; with typed credentials the field is required anyway.
+    status, answer = start(items)
+    assert status == 400, answer
+    assert 'DNS servers are required for the Offline Domain Join' in answer['errors']['dns_servers']
+    status, answer = start(items, dns_servers='not-an-ip')
+    assert status == 400 and 'required' not in answer['errors']['dns_servers']
+    assert start(items, dns_servers='192.0.2.1')[0] == 200
+
+
+def test_every_bulk_item_may_bring_its_own_dns_servers(start):
+    own = {'dns_servers': '192.0.2.1'}
+    status, answer = start([{'hostname': 'A1', **own}, {'hostname': 'A2', **own}])
+    assert status == 200 and [r['would_start'] for r in answer['items']] == [True, True], answer
+
+
+def test_dns_servers_stay_optional_without_an_offline_join(start, unresolvable):
+    assert start(provider=Provider(on=False))[0] == 200
+    assert start(join_domain=False)[0] == 200
+
+
+@pytest.mark.parametrize('items', [None, [{'hostname': 'A1'}]])
+def test_the_dns_servers_of_a_profile_count(start, unresolvable, items):
+    profile = {'use_domain_profile_credentials': True}
+    assert start(items, domain_profile='Lab', **profile)[0] == 200
+    # Typed servers are never used with the password of a profile, so they do not help.
+    status, answer = start(items, domain_profile='NoDns', dns_servers='192.0.2.1', **profile)
+    assert status == 400 and "'NoDns' has no DNS servers" in answer['errors']['dns_servers'], answer
+
+
+def test_a_profile_without_dns_servers_is_fine_when_guestos_resolves_the_domain(start, monkeypatch):
+    monkeypatch.setattr('app.domain_preflight.socket.getaddrinfo',
+                        lambda *a, **k: [(2, 1, 6, '', ('192.0.2.1', 0))])
+    assert start(domain_profile='NoDns', use_domain_profile_credentials=True)[0] == 200
+
+
 @pytest.mark.parametrize('value, on', [
     (None, False), ('', False), ('false', False), ('No', False), ('0', False), ('off', False),
     ('true', True), (' True ', True), ('on', True), ('1', True), ('ture', True),

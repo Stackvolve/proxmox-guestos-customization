@@ -203,7 +203,7 @@
         <div class="mb-3" id="dns_servers_group">
             <label for="dns_servers" class="form-label">DNS Servers (comma-separated)</label>
             <input type="text" name="dns_servers" id="dns_servers" class="form-control" data-validate="dns_list"
-                   placeholder="Optional under DHCP; recommended when joining a domain">
+                   placeholder="Optional under DHCP; {{ 'required' if workflow_flags.odj else 'recommended' }} when joining a domain">
             <div class="form-text" id="dns_servers_join_hint">
                 DNS for the VM's network card. When joining a domain, point it at
                 your domain controllers.
@@ -285,6 +285,19 @@
                 </div>
                 <div class="invalid-feedback"></div>
             </div>
+            {% if workflow_flags.odj %}
+            <div class="mb-3" id="join_dns_group" hidden>
+                <label for="join_dns_servers" class="form-label">DNS Servers (comma-separated)</label>
+                <input type="text" id="join_dns_servers" class="form-control" data-validate="dns_list"
+                       placeholder="IP addresses of your domain controllers">
+                <div class="form-text">
+                    Required: GuestOS finds the domain controller for the Offline Domain Join
+                    through these servers. The VM uses them too. This is the same DNS field as
+                    earlier in this form.
+                </div>
+                <div class="invalid-feedback"></div>
+            </div>
+            {% endif %}
             <div class="mb-3">
                 <label for="domain_ou" class="form-label">Target OU</label>
                 <input type="text" class="form-control" id="domain_ou" name="domain_ou" placeholder="OU=Servers,DC=corp,DC=example,DC=com">

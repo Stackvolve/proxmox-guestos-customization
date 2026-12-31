@@ -74,6 +74,10 @@ removed or its signature changed. Adding a hook doesn't bump it.
 is written into it. `data` still has the join credentials then. Once it returns a
 blob, the core drops them, so the join password never enters the VM.
 
+While `provider.enabled()` is true, a domain join needs DNS servers that GuestOS can
+use to find the domain controller: typed with the join credentials, or in the domain
+profile. A start without them is refused with a `dns_servers` error.
+
 Without a blob the VM joins later with `Add-Computer` and the password. With
 `DOMAIN_JOIN_REQUIRE_OFFLINE=true` the job fails instead. The core reads that
 setting itself, so it also holds when no provider is loaded.
