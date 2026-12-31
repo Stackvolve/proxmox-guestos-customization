@@ -336,6 +336,7 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `DOMAIN_JOIN_CRED_PROBE` | `true` | Pre-Sysprep in-clone QGA LDAP/ADSI credential check |
 | `DOMAIN_JOIN_CRED_PROBE_WAIT_SECONDS` | `90` | Max wait for guest IP during cred probe |
 | `DOMAIN_JOIN_VALIDATE_OU` | `true` | Admit refuses `CN=Computers`, other non-OU DNs, and a blank Target OU whose domain default is still that container. Lab-only: `false` to let those through |
+| `DOMAIN_JOIN_REQUIRE_OFFLINE` | `false` | `true` never copies the join password into a VM. Domain joins then need an add-on with an offline join provider ([docs/EXTENSIONS.md](docs/EXTENSIONS.md)); without a prepared join they are refused or the build stops. See [docs/AD_VALIDATION.md](docs/AD_VALIDATION.md#where-the-join-password-goes) |
 | `GUESTOS_PATH_PREFIX` | empty | Subpath mount (e.g. `/guestos`); leave empty at site root |
 | `DATABASE_URL` | `sqlite:///site.db` | SQLAlchemy URL |
 | `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | local Redis | Compose overrides to the `redis` service |

@@ -261,6 +261,15 @@ except ValueError:
 # Offline Domain Join (DOMAIN_JOIN_ODJ*) moved to the Enterprise add-on, which
 # reads those settings itself. Community joins with late Add-Computer.
 
+# Never copy the join password into a VM: a domain join then needs an offline join
+# provider (docs/EXTENSIONS.md), and without a prepared join the build stops. Read
+# here and not by the provider, so it also holds when no provider is loaded. Off by
+# default: the VM joins with the password after its first start. Anything but a clear
+# "no" turns it on, so a typo cannot let a password through.
+DOMAIN_JOIN_REQUIRE_OFFLINE = (
+    os.environ.get('DOMAIN_JOIN_REQUIRE_OFFLINE') or ''
+).strip().lower() not in ('', 'false', '0', 'f', 'no', 'off')
+
 # Bulk / provisioning safeguards (no superadmin bypass — use PVE for exceptions).
 try:
     BULK_MAX_ITEMS = max(1, int(os.environ.get('BULK_MAX_ITEMS') or '10'))

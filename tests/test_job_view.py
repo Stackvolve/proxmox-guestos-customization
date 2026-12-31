@@ -230,6 +230,7 @@ def test_sysprep_review_lists_next_steps_with_flags(client, app, monkeypatch):
         app.config.update(SYSPREP_APPX_GUARD=True, SYSPREP_READINESS='probe')
     assert b'id="review-steps"' in html
     assert b'data-odj="true"' in html
+    assert b'data-odj-required="false"' in html
     assert b'data-appx-guard="false"' in html
     assert b'data-readiness="fixed"' in html
     assert b'What happens next' in html

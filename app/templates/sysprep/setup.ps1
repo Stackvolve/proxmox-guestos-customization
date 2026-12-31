@@ -1036,10 +1036,18 @@ foreach ($t in $q.Threads) { try { $t.ProcessorAffinity = [IntPtr]1; $n++ } catc
 # Credentials arrive as Base64(JSON{domain,username,password[,ou]}) so nothing
 # sensitive is interpolated into PowerShell syntax and the password is never
 # written to the log.
+{% if domain_join_b64 %}
 $blob = '{{ domain_join_b64 }}'
 $j = ConvertFrom-Json ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($blob)))
 $sec = ConvertTo-SecureString $j.password -AsPlainText -Force
 $cred = New-Object System.Management.Automation.PSCredential($j.username, $sec)
+{% else %}
+# The join was prepared offline: Windows joined in specialize, there are no
+# credentials here, and this script can only check the result.
+$blob = '{{ offline_join_b64 }}'
+$j = ConvertFrom-Json ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($blob)))
+$j | Add-Member -NotePropertyName username -NotePropertyValue '(none, offline join)' -Force
+{% endif %}
 
 function Format-DomainJoinError([string]$msg) {
   $m = $msg.ToLowerInvariant()
@@ -1162,6 +1170,19 @@ try {
 }
 $joined = $alreadyJoined
 $lastJoinErr = ''
+{% if not domain_join_b64 %}
+# Windows may not answer yet this early after the start. "Not joined" is final.
+for ($i = 0; $i -lt 10 -and -not $joined; $i++) {
+    try {
+        $joined = $alreadyJoined = [bool](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).PartOfDomain
+        $lastJoinErr = 'offline_join: Windows did not join the domain during Sysprep.'
+        break
+    } catch {
+        $lastJoinErr = "offline_join: could not read the domain membership: $($_.Exception.Message)"
+        Start-Sleep -Seconds 15
+    }
+}
+{% else %}
 for ($i = 0; $i -lt 10 -and -not $joined; $i++) {
     try {
         {% if domain_ou %}
@@ -1185,6 +1206,7 @@ for ($i = 0; $i -lt 10 -and -not $joined; $i++) {
         Start-Sleep -Seconds 15
     }
 }
+{% endif %}
 
 # Do not scrub SetupPs1B64 before an intentional reboot — the AtStartup task must
 # re-extract setup.ps1 to mark done. Scrub only on final done paths.
@@ -1203,7 +1225,8 @@ if ($joined) {
     Write-GuestOsSetupMarker -Status pending_reboot -Detail $rebootDetail
     try { Stop-Transcript | Out-Null } catch {}
     shutdown /r /t 5
-} elseif ($pagefileLetter) {
+{# An offline join that did not take fails the build; a restart would only hide it. #}
+} elseif ({% if not domain_join_b64 %}$false -and {% endif %}$pagefileLetter) {
     Write-Output "setup.ps1: Restarting so pagefile on ${pagefileLetter}: becomes active."
     Ensure-GuestOsSetupTask
     Write-GuestOsSetupMarker -Status pending_reboot -Detail 'pagefile'

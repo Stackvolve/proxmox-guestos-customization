@@ -166,6 +166,7 @@ def _prepare_domain_join(data):
 
     When not joining a domain, validates optional ``workgroup`` (defaults to WORKGROUP).
     """
+    data.pop('domain_join_method', None)  # the worker decides it, not the request
     if not _as_bool(data.get('join_domain')):
         data['join_domain'] = False
         data['workgroup'] = validate_workgroup(data.get('workgroup') or DEFAULT_WORKGROUP)
@@ -181,6 +182,20 @@ def _prepare_domain_join(data):
     ).decode('ascii')
     # Do not keep the raw secret around once it is packed into the blob.
     data.pop('domain_password', None)
+
+
+def use_offline_join(data, blob):
+    """The domain join is prepared: deliver ``blob`` and drop the join credentials.
+
+    setup.ps1 has no password from here on, so it can only check that Windows joined.
+    """
+    data['odj_account_data'] = blob
+    data['domain_join_method'] = 'odj'
+    data.pop('domain_password', None)
+    data.pop('domain_join_b64', None)
+    data['offline_join_b64'] = base64.b64encode(json.dumps({
+        'domain': data.get('domain_name') or '', 'ou': data.get('domain_ou') or '',
+    }).encode('utf-8')).decode('ascii')
 
 
 def _guess_server_year_from_template(vmid):

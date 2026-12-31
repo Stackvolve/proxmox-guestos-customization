@@ -32,6 +32,8 @@ Batch-specific controls and limits are in [BULK_PROVISIONING.md](BULK_PROVISIONI
 | Host DC/DNS unreachable at admit | GuestOS-host TCP preflight (advisory) | Job continues with `warnings[]`; in-clone probe is the hard gate |
 | Admit fails: computer exists / bad OU (LDAP reachable) | Host LDAP directory checks | Rename host or set a real `OU=…` Target OU (`CN=Computers` and a blank field that still maps there are refused). Lab-only: `DOMAIN_JOIN_VALIDATE_OU=false` skips the OU reject (not uniqueness) |
 | Task `FAILURE` `domain_cred_probe` before Sysprep | In-clone LDAP/ADSI bind failed | Read `class=` / `guest_ip=` / `username=` in task message; fix VLAN/DHCP/DNS or join account; never re-run Sysprep on that clone |
+| `offline_join_required`, or a start refused with `DOMAIN_JOIN_REQUIRE_OFFLINE` | The setting keeps the join password out of VMs, and no offline join was prepared | The reason in the job message, then the worker log. If no provider is loaded, check the add-on at worker startup. Nothing about the domain was written into the VM |
+| `domain-join-failed:offline_join` | The offline join was prepared, but Windows did not join during Sysprep | `C:\Windows\Debug\NetSetup.LOG` and `C:\Windows\Panther\UnattendGC\setupact.log` in the VM. Delete the computer account named in the job log before you reuse the name |
 | Disk verify fail / `pagefile_pending_reboot` | Volume/pagefile not ready (legacy) | Prefer builds that wait for `setup.done` after pagefile reboot; check serials/letters |
 | Wrong data/pagefile roles on multi-disk template | Plan used bus order without `source_key` | Use disk planner; bind `source_key`; match sizes |
 
@@ -69,6 +71,9 @@ is already set, but the guest IP is usually still DHCP (not the final unattend
 static IP). That is intentional: it answers “can this account bind to the DC from
 this L2 path?” Operators can also call `POST /api/domain/test_credentials` (or use
 the UI **Test credentials** buttons) from the GuestOS host without cloning.
+
+With a prepared offline join this probe does not run, and the join password never enters
+the VM. See [AD_VALIDATION.md](AD_VALIDATION.md#where-the-join-password-goes).
 
 **Failed join without the join account:** After one failed clone, the job **event
 log** includes `join-diag:` lines (OS build, Target OU empty vs set, SYSTEM

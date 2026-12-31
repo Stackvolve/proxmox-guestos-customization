@@ -119,6 +119,7 @@ version:
 | `not the ones previewed` | The confirmed call differs from the approved plan | Show a new preview and ask again |
 | Limit / quota / inflight / storage message | Server-side cap | Report it; no in-app override (Proxmox admin decides) |
 | `domain_cred_probe` | Join account could not reach/bind a DC from the clone's VLAN | Check VLAN/DHCP/DNS and the profile account; do not re-run Sysprep on that clone |
+| `offline_join_required`, or HTTP 400 naming `DOMAIN_JOIN_REQUIRE_OFFLINE` | This GuestOS keeps the join password out of VMs, and no offline join could be prepared | Report the reason from the message; a GuestOS administrator has to fix it |
 | `domain.failure_class: not_an_ou` | Target OU empty or `CN=Computers` | Set a real `OU=...` in the profile or `domain_ou` |
 | `domain.secure_channel: broken` | Joined, but the machine account cannot authenticate to a DC | Reset the computer account or rejoin; check time sync and DC health |
 | `sysprep_guest_failed` | Sysprep failed in the guest (often Windows 11 AppX) | The template needs fixing |

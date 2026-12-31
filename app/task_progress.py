@@ -82,6 +82,20 @@ def record_domain_join_method(task, method: str) -> None:
         append_task_log(task, 'AD join path: late Add-Computer after OOBE')
 
 
+def log_prepared_account(task, hostname=None):
+    """Name the AD computer account that a build which did not finish leaves behind.
+
+    Only an offline join creates the account before the VM joins. No commit.
+    """
+    if task is None or task.options().get('domain_join_method') != 'odj':
+        return
+    append_task_log(task, (
+        f'AD: the computer account {hostname or task.hostname} was created for this build and '
+        'was not removed. If you do not keep this VM, delete the account in AD before you use '
+        'the name again.'
+    ))
+
+
 def log_clone_left_alone(task, vmid):
     """Say in the job log why the VM with the job's number was not touched."""
     append_task_log(task, (

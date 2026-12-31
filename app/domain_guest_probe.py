@@ -9,12 +9,13 @@ from flask import current_app
 
 from app.domain_credentials import (
     classify_ldap_error,
+    credential_dns_servers,
     format_cred_probe_failure,
     prepare_join_credentials,
 )
 from app.proxmox import run_command_in_guest, write_file_to_guest
 from app.util import as_bool as _as_bool
-from app.validators import ValidationError
+from app.validators import ValidationError, validate_domain
 
 _PROBE_DIR = r'C:\ProgramData\GuestOS\credprobe'
 _PROBE_PS1 = _PROBE_DIR + r'\probe.ps1'
@@ -96,6 +97,58 @@ try {
 '''
 
 
+# Used when the join is prepared offline: same targets as the probe above, no credentials.
+_GUEST_NETWORK_PS1 = r'''
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$guestIp = ''
+$deadline = (Get-Date).AddSeconds(30)
+while (-not $guestIp -and (Get-Date) -lt $deadline) {
+  $guestIp = [string](Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
+    Select-Object -First 1 -ExpandProperty IPAddress)
+  if (-not $guestIp) { Start-Sleep -Seconds 2 }
+}
+if (-not $guestIp) { Write-Output 'GUESTOS_DCNET noip'; exit 0 }
+foreach ($target in ('__TARGETS__' -split ',')) {
+  $client = New-Object System.Net.Sockets.TcpClient
+  try {
+    if ($client.ConnectAsync($target, 389).Wait(3000)) { Write-Output 'GUESTOS_DCNET ok'; exit 0 }
+  } catch {} finally { $client.Close() }
+}
+Write-Output ('GUESTOS_DCNET unreachable ' + $guestIp)
+exit 0
+'''
+
+
+def check_domain_network_in_guest(vmid, data) -> str:
+    """Can the VM reach a DC? Returns a warning for the job log, or ''. Never raises.
+
+    Only a warning: the VM still has its template or DHCP address here. The secure
+    channel check at the end of the build decides, on the final address.
+    """
+    if not cred_probe_enabled():
+        return ''
+    try:
+        targets = credential_dns_servers(data) + [validate_domain(data.get('domain_name'))]
+        script = _GUEST_NETWORK_PS1.replace('__TARGETS__', ','.join(targets))
+        encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+        out = run_command_in_guest(
+            vmid, f'powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}',
+            retries=2, retry_delay=5) or ''
+    except Exception as e:  # noqa: BLE001 - advisory
+        logging.warning('VM %s: domain network check did not run: %s', vmid, e)
+        return ''
+    if 'GUESTOS_DCNET noip' in out:
+        return ('AD: the VM has no address yet, so its path to the domain was not checked. '
+                'That is normal without DHCP on this network.')
+    if 'GUESTOS_DCNET unreachable' in out:
+        return (f'WARNING: AD: the VM cannot reach a domain controller on port 389 '
+                f'({", ".join(targets)}) from its temporary address. If that is also so with its '
+                'final address, the build fails at the end.')
+    return ''
+
+
 def cred_probe_enabled() -> bool:
     try:
         return bool(current_app.config.get('DOMAIN_JOIN_CRED_PROBE', True))
@@ -166,8 +219,6 @@ def probe_domain_credentials_in_guest(vmid, data, *, on_progress=None) -> dict:
 
     if on_progress:
         on_progress('Checking domain credentials…')
-
-    from app.domain_credentials import credential_dns_servers
 
     try:
         dns = ','.join(credential_dns_servers(payload))

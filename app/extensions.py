@@ -74,14 +74,23 @@ class IncompatibleExtension(RuntimeError):
     """The add-on was built for a different ``EXTENSION_API``."""
 
 
+class OfflineJoinUnavailable(Exception):
+    """Raised by an offline join provider to say why it prepared no join.
+
+    The message is shown in the job log, so it must not contain secrets.
+    """
+
+
 # --- hook interfaces -------------------------------------------------------------
 
 class OfflineJoinProvider(Protocol):
     """Creates the AD computer account ahead of time for an offline domain join.
 
-    ``provision`` returns the base64 provisioning blob for the answer file, or
-    None to fall back to the credential-based ``Add-Computer`` join. It should
-    not raise; the registry treats an exception as None.
+    ``provision`` returns the base64 provisioning blob for the answer file. The
+    join password then stays out of the VM. Without a blob the VM joins later with
+    ``Add-Computer``, or the build stops (``DOMAIN_JOIN_REQUIRE_OFFLINE``). Return
+    None, or raise ``OfflineJoinUnavailable`` to give the reason. The registry
+    treats any other exception as None.
     """
 
     name: str
@@ -249,16 +258,20 @@ class Registry:
             return False
 
     def provision_offline_join(self, data: dict, hostname: str) -> Optional[str]:
-        """Return an ODJ blob for ``hostname``, or None to use ``Add-Computer``. Never raises."""
+        """Return an ODJ blob for ``hostname``, or None when no join was prepared.
+
+        Raises only ``OfflineJoinUnavailable``: no join was prepared, and this is why.
+        """
         provider = self._offline_join
         if provider is None:
             logging.info('join-path: provision=add-computer reason=no-odj-provider')
             return None
         try:
             return provider.provision(data, hostname) or None
-        except Exception:  # noqa: BLE001 - every ODJ failure falls back to Add-Computer
-            log.exception('offline join provider %r failed; falling back to Add-Computer',
-                          getattr(provider, 'name', '?'))
+        except OfflineJoinUnavailable:
+            raise
+        except Exception:  # noqa: BLE001 - the caller decides what happens without a blob
+            log.exception('offline join provider %r failed', getattr(provider, 'name', '?'))
             return None
 
     # --- sign-in -----------------------------------------------------------------
