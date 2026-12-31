@@ -71,20 +71,27 @@
       }
     }
 
-    function setDnsVlanLocked(locked) {
-      [dnsEl, vlanEl].forEach(function (el) {
-        if (!el) return;
-        // readOnly (not disabled) so FormData / payload collection still includes values.
-        el.readOnly = !!locked;
-        el.tabIndex = locked ? -1 : 0;
-        if (locked) {
-          el.classList.add('bg-light');
-          el.setAttribute('aria-readonly', 'true');
-        } else {
-          el.classList.remove('bg-light');
-          el.removeAttribute('aria-readonly');
-        }
-      });
+    function setLocked(el, locked) {
+      if (!el) return;
+      // readOnly (not disabled) so FormData / payload collection still includes values.
+      el.readOnly = !!locked;
+      el.tabIndex = locked ? -1 : 0;
+      if (locked) {
+        el.classList.add('bg-light');
+        el.setAttribute('aria-readonly', 'true');
+      } else {
+        el.classList.remove('bg-light');
+        el.removeAttribute('aria-readonly');
+      }
+    }
+
+    // Lock only what the selected profile fills in. Without a profile, or when it
+    // has no DNS or VLAN, the field would otherwise be empty and not editable.
+    function syncLocks() {
+      var on = !!(useNetCb && useNetCb.checked);
+      var p = (on && profileSelect && (profiles || {})[profileSelect.value]) || {};
+      setLocked(dnsEl, !!p.dns_servers);
+      setLocked(vlanEl, p.vlan !== undefined && p.vlan !== null && p.vlan !== '');
     }
 
     function syncProfileNetwork() {
@@ -108,8 +115,7 @@
           overwrite: true,
         });
       }
-      // Lock DNS/VLAN whenever profile mode is on (values come from the profile).
-      setDnsVlanLocked(on);
+      syncLocks();
       updateCredHint();
     }
 
@@ -121,6 +127,7 @@
             overwrite: true,
           });
         }
+        syncLocks();
         updateCredHint();
       });
     }
@@ -174,6 +181,7 @@
     var credHelp = form.querySelector('#domain_profile_cred_help');
     var manualCreds = form.querySelectorAll('#domain_name, #domain_username, #domain_password, #domain_password_confirm');
     var syncingProfile = false;
+    var netCbTickedByJoin = false;
     var testManualBtn = form.querySelector('#test_domain_credentials_btn');
     var testManualStatus = form.querySelector('#test_domain_credentials_status');
     var testProfileBtn = form.querySelector('#test_domain_profile_btn');
@@ -306,17 +314,25 @@
           if (!bulk && useNetCb && !useNetCb.checked) {
             useNetCb.checked = true;
             useNetCb.dispatchEvent(new Event('change', { bubbles: true }));
+            netCbTickedByJoin = true;
           }
         } else {
           profileSelect.removeAttribute('data-required');
+          // The join no longer needs a profile: undo our own tick if none was picked.
+          if (netCbTickedByJoin && useNetCb.checked && !profileSelect.value) {
+            useNetCb.checked = false;
+            useNetCb.dispatchEvent(new Event('change', { bubbles: true }));
+          }
         }
       }
       if (credHint) {
-        if (bulk) {
-          credHint.textContent = useProfile
-            ? 'Pick a domain profile below for join credentials. DNS is optional on Basics (DHCP when blank).'
-            : 'Enter domain credentials below, or check “Use Domain Profile Credentials”.';
-        } else if (useProfile) {
+        if (!useProfile) {
+          credHint.textContent =
+            'Enter domain credentials below, or check “Use Domain Profile Credentials”.';
+        } else if (bulk) {
+          credHint.textContent =
+            'Pick a domain profile below for join credentials. DNS is optional on Basics (DHCP when blank).';
+        } else {
           credHint.textContent =
             'Select a domain profile under Network to use profile credentials, or uncheck below and type them.';
         }
@@ -335,6 +351,9 @@
       applyCreds();
     }
 
+    if (useNetCb) {
+      useNetCb.addEventListener('change', function () { netCbTickedByJoin = false; });
+    }
     if (joinCb) joinCb.addEventListener('change', applyJoin);
     if (useProfileCb) useProfileCb.addEventListener('change', applyCreds);
     if (profileJoinSelect) {

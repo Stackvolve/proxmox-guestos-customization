@@ -213,6 +213,19 @@ def test_sysprep_form_wizard_includes_csrf_and_payload_fields(client, monkeypatc
     assert b'wizard-panel' in html
 
 
+@pytest.mark.parametrize('profiles, ticked', [
+    ({}, False), ({'Lab': {'domain_name': 'lab.test', 'dns_servers': '10.0.0.10'}}, True)])
+def test_profile_credentials_are_the_default_only_when_a_profile_exists(
+        client, app, monkeypatch, profiles, ticked):
+    """Without profiles, joining a domain must go straight to typing the credentials."""
+    monkeypatch.setitem(app.config, 'DOMAIN_PROFILES', profiles)
+    monkeypatch.setattr('app.routes.get_network_bridges', lambda: [{'iface': 'vmbr0'}])
+    monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
+    _login(client)
+    html = client.get('/sysprep_form?template_vmid=100').data
+    assert (b'id="use_domain_profile_credentials" checked>' in html) is ticked
+
+
 @pytest.mark.parametrize('path, start', [
     ('/sysprep_form', b'postJson(endpoint, payload)'), ('/linux_form', b'await fetch(')])
 def test_start_buttons_show_progress_and_ignore_a_second_click(client, monkeypatch, path, start):

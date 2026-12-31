@@ -266,7 +266,7 @@
                 Select a domain profile under Network to use profile credentials, or uncheck below and type them.
             </p>
             <div class="form-check mb-3">
-                <input type="checkbox" class="form-check-input" id="use_domain_profile_credentials" checked>
+                <input type="checkbox" class="form-check-input" id="use_domain_profile_credentials"{% if domain_profiles %} checked{% endif %}>
                 <label class="form-check-label" for="use_domain_profile_credentials">Use Domain Profile Credentials</label>
                 <div class="form-text" id="domain_profile_cred_help">
                     Uses the same profile chosen under Network for DNS/VLAN. Credentials stay on the server.
