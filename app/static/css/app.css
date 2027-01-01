@@ -48,6 +48,14 @@ body.app-body {
   max-width: var(--gos-max-wide);
 }
 
+.app-footer {
+  margin-top: 1rem;
+  font-size: 0.8rem;
+  color: var(--gos-muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 .app-card {
   background: var(--gos-panel);
   border: 1px solid var(--gos-border);

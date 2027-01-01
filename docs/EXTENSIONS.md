@@ -149,6 +149,10 @@ Every template can use these:
 - `nav_items()`: the add-on links the user is allowed to see.
 - `odj_available`: true when an offline join provider is installed.
 
+An add-on can show one line at the foot of every page: return `page_footer` from a
+blueprint's `app_context_processor`. It is plain text, and without it there is no foot.
+Since core 2.14.0.
+
 The core uses `can()` to hide the Jobs and Specs links from users who lack
 `task.view` or `spec.view`.
 
