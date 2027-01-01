@@ -145,7 +145,7 @@ def test_core_links_follow_permissions(client, monkeypatch):
 
 
 @pytest.mark.parametrize('provider, mentions_odj', [(True, True), (False, False)])
-def test_odj_wording_needs_a_provider(client, monkeypatch, provider, mentions_odj):
+def test_odj_wording_needs_a_provider(client, monkeypatch, domain_profiles_on, provider, mentions_odj):
     monkeypatch.setattr('app.routes.get_network_bridges', lambda: [{'iface': 'vmbr0'}])
     monkeypatch.setattr('app.routes.require_sysprep_template', lambda vmid, **kw: 'win11')
     if provider:

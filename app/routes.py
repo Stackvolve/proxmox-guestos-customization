@@ -52,6 +52,7 @@ from app.validators import ValidationError, is_blank, validate_pool
 from app.util import public_error_text
 from app.extensions import registry as extensions
 from app.auth import requires
+from app import domain_profiles
 from flask_login import login_user, logout_user, login_required, current_user
 import re
 import uuid
@@ -62,7 +63,7 @@ def sanitized_domain_profiles():
     """Domain profiles safe to send to the browser (credentials stripped)."""
     return {
         name: {k: v for k, v in details.items() if k not in ('domain_password', 'domain_username')}
-        for name, details in app.config.get('DOMAIN_PROFILES', {}).items()
+        for name, details in domain_profiles.profiles().items()
     }
 
 
@@ -217,9 +218,9 @@ def apply_domain_profile_network(data):
     profile_name = (data.get('domain_profile') or '').strip()
     if not profile_name:
         return True, None
-    profile = app.config.get('DOMAIN_PROFILES', {}).get(profile_name)
+    profile = domain_profiles.find(profile_name)
     if not profile:
-        msg = f'Unknown domain profile: {profile_name!r}'
+        msg = domain_profiles.not_found(profile_name)
         return False, _json_field_error(msg, domain_profile=msg)
     if not (data.get('dns_servers') or '').strip() and profile.get('dns_servers'):
         data['dns_servers'] = profile.get('dns_servers')
@@ -235,9 +236,9 @@ def apply_domain_profile_ou_only(data):
     profile_name = (data.get('domain_profile') or '').strip()
     if not profile_name:
         return True, None
-    profile = app.config.get('DOMAIN_PROFILES', {}).get(profile_name)
+    profile = domain_profiles.find(profile_name)
     if not profile:
-        msg = f'Unknown domain profile: {profile_name!r}'
+        msg = domain_profiles.not_found(profile_name)
         return False, _json_field_error(msg, domain_profile=msg)
     if not (data.get('domain_ou') or '').strip() and profile.get('domain_ou'):
         data['domain_ou'] = profile.get('domain_ou')
@@ -253,14 +254,14 @@ def resolve_domain_join_from_request(data, apply_network=True, check_dns=True):
     VLAN are not overwritten by the profile used for credentials.
 
     When ``join_domain`` is set and ``use_domain_profile_credentials`` is true
-    (the default), credentials and domain name are taken from ``DOMAIN_PROFILES``
+    (the default), credentials and domain name are taken from the domain profile
     — never from the request body.
 
     ``check_dns=False`` leaves out the DNS servers an offline join needs, for the shared
     part of a bulk request whose items all bring their own.
 
     Returns ``(True, None)`` on success, or ``(False, (response, status))`` when
-    the named profile is missing.
+    the named profile is missing, or profiles are off (``app.domain_profiles``).
     """
     if apply_network:
         ok, err = apply_domain_profile_network(data)
@@ -277,18 +278,19 @@ def resolve_domain_join_from_request(data, apply_network=True, check_dns=True):
         data.pop('domain_password', None)
         return True, None
 
-    use_profile = _as_request_bool(data.get('use_domain_profile_credentials'), True)
+    # Without profiles, a request that does not say means the credentials it brings.
+    use_profile = _as_request_bool(data.get('use_domain_profile_credentials'), domain_profiles.enabled())
     data['use_domain_profile_credentials'] = use_profile
     if use_profile:
         profile_name = (data.get('domain_profile') or '').strip()
-        profile = app.config.get('DOMAIN_PROFILES', {}).get(profile_name)
+        profile = domain_profiles.find(profile_name)
         if not profile:
-            if not profile_name:
+            if not profile_name and domain_profiles.enabled():
                 msg = (
                     'Select a domain profile when using profile credentials.'
                 )
             else:
-                msg = f'Unknown domain profile: {profile_name!r}'
+                msg = domain_profiles.not_found(profile_name)
             return False, _json_field_error(msg, domain_profile=msg)
         data['domain_name'] = profile.get('domain_name')
         data['domain_username'] = profile.get('domain_username')
@@ -1135,6 +1137,8 @@ def sysprep_form():
         bridges=bridges,
         primary_bridge=app.config.get('PRIMARY_BRIDGE') or 'vmbr0',
         domain_profiles=sanitized_domain_profiles(),
+        profiles_enabled=domain_profiles.enabled(),
+        profiles_ignored=domain_profiles.ignored(),
         remote_id=remote_id,
         timezones=WINDOWS_TIMEZONES,
         locales=WINDOWS_LOCALES,
@@ -2041,6 +2045,7 @@ def specs_new():
             default_locale=DEFAULT_LOCALE,
             default_workgroup=DEFAULT_WORKGROUP,
             domain_profiles=sanitized_domain_profiles(),
+            profiles_enabled=domain_profiles.enabled(),
         )
     name = (request.form.get('name') or '').strip()
     description = (request.form.get('description') or '').strip()
@@ -2073,6 +2078,7 @@ def specs_edit(spec_id):
             default_locale=DEFAULT_LOCALE,
             default_workgroup=DEFAULT_WORKGROUP,
             domain_profiles=sanitized_domain_profiles(),
+            profiles_enabled=domain_profiles.enabled(),
         )
     name = (request.form.get('name') or '').strip()
     if not name:
@@ -2118,12 +2124,12 @@ def api_domain_test_credentials():
     data = dict(body)
     profile_name = (data.get('domain_profile') or '').strip()
     if profile_name and _as_request_bool(data.get('use_domain_profile_credentials'), True):
-        profile = app.config.get('DOMAIN_PROFILES', {}).get(profile_name)
+        profile = domain_profiles.find(profile_name)
         if not profile:
             return jsonify({
                 'ok': False,
                 'class': 'other',
-                'result': f'Unknown domain profile: {profile_name!r}',
+                'result': domain_profiles.not_found(profile_name),
             }), 400
         data['domain_name'] = profile.get('domain_name')
         data['domain_username'] = profile.get('domain_username')

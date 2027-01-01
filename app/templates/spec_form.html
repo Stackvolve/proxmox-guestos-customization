@@ -90,6 +90,7 @@
     <label class="form-label" for="dns_servers">DNS servers</label>
     <input class="form-control" id="dns_servers" name="dns_servers" value="{{ p.get('dns_servers') or '' }}">
   </div>
+  {% if profiles_enabled %}
   <div class="mb-3">
     <label class="form-label" for="domain_profile">Domain profile (DNS/VLAN shortcut)</label>
     <select class="form-select" id="domain_profile" name="domain_profile">
@@ -102,6 +103,12 @@
       Optional. Fills blank DNS and VLAN from the profile at deploy. Does not join the domain by itself.
     </div>
   </div>
+  {% elif p.get('domain_profile') %}
+  <div class="alert alert-warning">
+    This spec names the domain profile <strong>{{ p.get('domain_profile') }}</strong>. Domain profiles need
+    GuestOS Enterprise. Saving removes the name; fill in DNS and VLAN here if the profile provided them.
+  </div>
+  {% endif %}
   <div class="form-check mb-2">
     <input class="form-check-input" type="checkbox" id="enable_ipv6" name="enable_ipv6"
            {% if p.get('enable_ipv6') %}checked{% endif %}>
@@ -126,7 +133,7 @@
   <div class="form-check mb-2">
     <input class="form-check-input" type="checkbox" id="join_domain" name="join_domain"
            {% if p.get('join_domain') %}checked{% endif %}>
-    <label class="form-check-label" for="join_domain">Join domain (credentials from the profile above at deploy)</label>
+    <label class="form-check-label" for="join_domain">Join domain ({{ 'credentials from the profile above at deploy' if profiles_enabled else 'enter the account and password at deploy' }})</label>
   </div>
   <div class="mb-3">
     <label class="form-label" for="domain_ou">Target OU</label>

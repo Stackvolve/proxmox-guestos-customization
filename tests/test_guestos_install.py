@@ -387,14 +387,6 @@ def _answers(monkeypatch, answers):
     return asked
 
 
-def test_adding_a_domain_profile_keeps_the_others(monkeypatch):
-    saved = json.dumps({'Prod': {'domain_name': 'prod.test', 'domain_password': 'x'}})
-    _answers(monkeypatch, {'Profile name': 'New', 'Domain name': 'new.test', 'Join password': 'pw'})
-    assert list(json.loads(install.add_domain_profile(saved))) == ['Prod', 'New']
-    _answers(monkeypatch, {'Profile name': 'Prod'})
-    assert install.add_domain_profile(saved) == saved
-
-
 def test_the_short_run_asks_little_and_changes_nothing_else(monkeypatch):
     monkeypatch.setattr(install.Pve, 'login', lambda self: None)
     monkeypatch.setattr(install, 'pve_inventory', lambda _pve: INVENTORY)
@@ -411,6 +403,14 @@ def test_the_short_run_asks_little_and_changes_nothing_else(monkeypatch):
     _answers(monkeypatch, {})
     again = install.collect_interactive(saved)
     assert {k: v for k, v in again.items() if k[0] != '_'} == {**saved, 'PROXMOX_PASSWORD': ''}
+
+
+def test_the_long_run_keeps_saved_profiles_and_does_not_ask_for_new_ones(monkeypatch):
+    asked = _answers(monkeypatch, {})
+    values = {'DOMAIN_PROFILES_JSON': '{"Prod":{}}'}
+    install.collect_advanced(values, {}, True)
+    assert values['DOMAIN_PROFILES_JSON'] == '{"Prod":{}}'
+    assert asked and not [label for label in asked if 'domain' in label.lower()]
 
 
 def test_the_chosen_login_is_the_one_that_is_checked():

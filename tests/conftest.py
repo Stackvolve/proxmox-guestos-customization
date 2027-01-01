@@ -50,3 +50,17 @@ def app():
 @pytest.fixture()
 def client(app):
     return app.test_client()
+
+
+@pytest.fixture()
+def domain_profiles_on(monkeypatch):
+    """Domain profiles as an add-on turns them on. Community has none."""
+    from app.extensions import registry
+    monkeypatch.setattr(registry, '_domain_profiles', True)
+
+
+@pytest.fixture()
+def domain_profiles_off(monkeypatch):
+    """Community, also when the tests run with an add-on installed."""
+    from app.extensions import registry
+    monkeypatch.setattr(registry, '_domain_profiles', False)

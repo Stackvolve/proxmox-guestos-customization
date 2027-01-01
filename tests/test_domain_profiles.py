@@ -1,6 +1,10 @@
 """Tests for domain-profile sanitization and server-side credential resolution."""
+import pytest
+
 from app import app as flask_app
 from app.routes import sanitized_domain_profiles, resolve_domain_join_from_request
+
+pytestmark = pytest.mark.usefixtures('domain_profiles_on')
 
 
 PROFILES = {

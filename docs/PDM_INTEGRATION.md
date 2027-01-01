@@ -162,9 +162,11 @@ is rejected. Optional `request_id` (or an `Idempotency-Key` header) makes a retr
 return the existing task instead of cloning again. See
 [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md).
 
-`domain_profile` (optional) fills blank DNS/VLAN from `DOMAIN_PROFILES_JSON` and does
+`domain_profile` (optional, GuestOS Enterprise only) fills blank DNS/VLAN from the profile and does
 **not** join AD by itself. Set `join_domain: true` (and usually
 `use_domain_profile_credentials: true`) to join using that same profile.
+In Community a request that names a profile is refused; send `join_domain: true` with
+`domain_name`, `domain_username` and `domain_password` instead.
 
 ## Automated smoke tests
 

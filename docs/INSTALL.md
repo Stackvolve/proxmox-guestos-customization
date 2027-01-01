@@ -158,7 +158,7 @@ GuestOS is an automation sidecar. Privilege planning has three layers:
 | **Proxmox API user** | Stored only in GuestOS `.env` / `PVE_REMOTES_JSON` | Rights to clone templates, configure and power the **new** VM, and drive the QEMU guest agent (see below). |
 | **Operators** | Browser / PDM | GuestOS UI login or PDM login only — **no** PVE password, **no** API tokens. |
 
-Optional **AD join** credentials (`DOMAIN_PROFILES_JSON`) are separate from PVE
+Optional **AD join** credentials (entered for each build, or in Enterprise domain profiles) are separate from PVE
 ACLs: that account only needs rights to create computer objects in the **target
 OU** (set `domain_ou` to a real `OU=…` DN; do not use `CN=Computers`).
 
@@ -366,10 +366,9 @@ bridge only if Proxmox has more than one. Everything else gets a default:
   `/api/health`.
 
 Use `--advanced` to be asked for every setting: resource pool, Windows setup CD,
-domain profiles, PDM launch secret, Redis password, and TLS checks.
+PDM launch secret, Redis password, and TLS checks.
 
-You can run it again at any time. Enter keeps the current value, a new domain
-profile is added to the saved ones, and lines of `.env` that do not change stay
+You can run it again at any time. Enter keeps the current value, and lines of `.env` that do not change stay
 as they are. The old file is kept as `.env.backup-<date>` (mode `600`); it holds
 passwords, so delete it when you no longer need it. Passwords are not printed.
 
@@ -431,7 +430,7 @@ Minimum production-oriented settings:
 | `GUESTOS_API_TOKEN` | Long random; shared only with PDM `guestos.cfg` |
 | `GUESTOS_LAUNCH_SECRET` | Long random; **must match** PDM `launch-secret` |
 | `GUESTOS_CORS_ORIGINS` | Empty (default) disables CORS; set PDM origin(s) or `*` only for lab direct browser calls |
-| `DOMAIN_PROFILES_JSON` | Real AD profiles if you join domains (no placeholders) |
+| `DOMAIN_PROFILES_JSON` | Enterprise only: real AD profiles if you join domains (no placeholders). Community ignores it |
 | `PVE_REMOTES_JSON` | Optional named remotes for multi-cluster / PDM `remote_id` |
 | `CALLBACK_ALLOWED_HOSTS` / `CALLBACK_SECRET` | Optional. Turn on signed completion callbacks: allowed callback hosts (`host`, `host:port`, `*.example.com`), plus an HMAC secret of 32+ characters. See [CHANGE_CONTRACT.md](CHANGE_CONTRACT.md#completion-callback) |
 
@@ -621,7 +620,7 @@ Do **not** expose Redis or `:5001` on a public interface.
 - [ ] Dedicated Proxmox API principal (least privilege) — see [Proxmox privileges](#proxmox-privileges)
 - [ ] `GUESTOS_API_TOKEN` / `GUESTOS_LAUNCH_SECRET` only on GuestOS + PDM cfg
 - [ ] PDM packages held; `verify-tls: true`
-- [ ] Real `DOMAIN_PROFILES_JSON` if joining AD
+- [ ] Enterprise: real domain profiles if joining AD. Community: no `DOMAIN_PROFILES_JSON` left behind (it holds passwords)
 - [ ] One successful Customize (or API workflow) on a disposable template clone
 
 More detail: [WINDOWS_TEMPLATE.md](WINDOWS_TEMPLATE.md), [BULK_PROVISIONING.md](BULK_PROVISIONING.md), [TLS_PRODUCTION.md](TLS_PRODUCTION.md),

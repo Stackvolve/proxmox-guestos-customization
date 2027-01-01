@@ -309,7 +309,8 @@
 
     function applyCreds() {
       var joining = joinCb && joinCb.checked;
-      var useProfile = !useProfileCb || useProfileCb.checked;
+      // The box is there only when this server has domain profiles.
+      var useProfile = !!useProfileCb && useProfileCb.checked;
       var bulk = isBulkMode();
       setSectionVisible(credFields, joining && !useProfile);
       setDataRequired(Array.prototype.slice.call(manualCreds), joining && !useProfile);

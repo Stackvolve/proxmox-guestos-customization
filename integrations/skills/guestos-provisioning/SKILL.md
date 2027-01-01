@@ -64,6 +64,8 @@ Order of preference:
    change (usually just `hostname`, maybe `ip_address`).
 2. A **domain profile** for anything AD-related. It fills DNS, VLAN and the
    target OU. Set `join_domain: true` only when the user wants the VM joined.
+   Domain profiles need GuestOS Enterprise. If `guestos_list_presets` says there are
+   none, tell the user to join the domain from the GuestOS web page.
 3. Individual fields, only for what no preset covers.
 
 Ask the user for anything you cannot infer: hostname (Windows max 15

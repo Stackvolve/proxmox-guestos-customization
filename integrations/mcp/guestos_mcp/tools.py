@@ -200,7 +200,7 @@ _WINDOWS_PROPS: Dict[str, Any] = {
     'timezone': _s('Windows Time Zone ID, e.g. "W. Europe Standard Time".'),
     'locale': _s('Windows culture, e.g. en-US.'),
     'workgroup': _s('Workgroup when not joining a domain.'),
-    'domain_profile': _s('Domain profile name (from guestos_list_presets). Fills DNS/VLAN/OU; '
+    'domain_profile': _s('Domain profile name (from guestos_list_presets; GuestOS Enterprise). Fills DNS/VLAN/OU; '
                          'with join_domain its stored join account is used.'),
     'join_domain': _b('Join the domain of domain_profile using its server-held join account.'),
     'domain_ou': _s('Target OU distinguished name (OU=...). Blank uses the profile OU. '
@@ -552,6 +552,10 @@ def list_presets(ctx: ToolContext, args: Dict[str, Any]) -> Any:
     specs = _maybe(ctx, '/api/specs')
     profiles = _maybe(ctx, '/api/domain_profiles')
     secrets = _maybe(ctx, '/api/admin_secrets')
+    note = ''
+    if isinstance(profiles, dict) and profiles.get('enabled') is False:
+        note = (' This GuestOS has no domain profiles (they need GuestOS Enterprise), so these tools '
+                'cannot join a domain here; a person can do that in the GuestOS web page.')
     return {
         'specs': specs.get('specs', specs) if isinstance(specs, dict) else specs,
         'domain_profiles': (profiles.get('domain_profiles', profiles)
@@ -559,7 +563,7 @@ def list_presets(ctx: ToolContext, args: Dict[str, Any]) -> Any:
         'admin_secrets': (secrets.get('admin_secrets', secrets)
                           if isinstance(secrets, dict) else secrets),
         'note': 'Specs, domain profiles and admin secrets never include passwords. Prefer a '
-                'spec, then a domain profile, over typing individual fields.',
+                'spec, then a domain profile, over typing individual fields.' + note,
     }
 
 

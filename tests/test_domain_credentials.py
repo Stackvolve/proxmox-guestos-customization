@@ -14,6 +14,8 @@ from app.domain_credentials import (
 from app.domain_guest_probe import _parse_probe_line
 from app.validators import ValidationError
 
+pytestmark = pytest.mark.usefixtures('domain_profiles_on')
+
 
 def test_normalize_username_upn():
     assert normalize_domain_username('  svc@lab.test ') == 'svc@lab.test'

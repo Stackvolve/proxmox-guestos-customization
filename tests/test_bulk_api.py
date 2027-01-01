@@ -6,7 +6,7 @@ import pytest
 from app import db
 from app.models import BatchRequest, Task
 
-pytestmark = pytest.mark.api
+pytestmark = [pytest.mark.api, pytest.mark.usefixtures('domain_profiles_on')]
 
 
 def _auth():

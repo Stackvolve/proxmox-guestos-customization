@@ -17,7 +17,8 @@ like PDM does. It never sees a Windows, domain or cloud-init password.
   argument whose name contains `password` is refused. The local Administrator
   password is a **named server-held secret** (`admin_secret`, see below). Domain
   joins always use the join account stored in a **domain profile**
-  (`use_domain_profile_credentials` is forced on). Linux uses SSH public keys;
+  (`use_domain_profile_credentials` is forced on). Domain profiles need GuestOS
+  Enterprise, so with Community these tools cannot join a domain. Linux uses SSH public keys;
   `cipassword` is not exposed.
 - **Two-step starts.** `guestos_start_windows`, `guestos_start_linux` and
   `guestos_start_windows_batch` return a preview (body, template, limits,
@@ -86,6 +87,7 @@ Other server additions used by the agent:
   `manage_disks_allowed`.
 - `GET /api/domain_profiles` — profiles with `domain_name`, `dns_servers`,
   `vlan`, `domain_ou` and `has_join_credentials`; no account name or password.
+  In Community the list is empty and `enabled` is false.
 - `request_id` / `Idempotency-Key` on single starts
   (`/start_sysprep_workflow`, `/start_linux_cloudinit_workflow`), stored on the
   task. Bulk already had it.
@@ -100,7 +102,7 @@ Other server additions used by the agent:
    LOCAL_ADMIN_SECRETS_JSON={"lab-default":"<local admin password>"}
    ```
 
-   Add it to `.env` next to `DOMAIN_PROFILES_JSON` and recreate the containers.
+   Add it to `.env` and recreate the containers.
 3. Optional but recommended: create a Customization Spec per common build
    (cores, RAM, network mode, timezone, domain profile, `admin_secret`). The
    agent will prefer specs over individual fields. Disk layouts, multiple NICs

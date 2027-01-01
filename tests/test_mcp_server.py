@@ -974,7 +974,7 @@ def _flask_transport(client):
 
 
 @pytest.fixture()
-def live(app, client, monkeypatch):
+def live(app, client, monkeypatch, domain_profiles_on):
     app.config['API_TOKENS'] = frozenset({TOKEN})
     app.config['LOCAL_ADMIN_SECRETS'] = {'lab-default': 'Server-Held-Pw1!'}
     app.config['DOMAIN_PROFILES'] = {'lab': {'domain_name': 'lab.test', 'domain_username': 'joiner',
@@ -1005,6 +1005,16 @@ def test_live_presets_never_expose_secrets(live):
     assert 'Server-Held-Pw1!' not in text and 'Join-Pw-1!' not in text and 'joiner' not in text
     assert out['admin_secrets'] == ['lab-default']
     assert out['domain_profiles'][0]['has_join_credentials'] is True
+
+
+def test_live_community_says_that_it_has_no_profiles(live, domain_profiles_off):
+    ctx, captured = live
+    out = run_tool(ctx, 'guestos_list_presets', {})
+    assert out['domain_profiles'] == [] and 'need GuestOS Enterprise' in out['note']
+    args = dict(WIN_ARGS, join_domain=True, domain_profile='lab', admin_secret='lab-default')
+    with pytest.raises(ToolError, match='GuestOS Enterprise'):
+        run_tool(ctx, 'guestos_start_windows', args)  # already the preview says so
+    assert not captured
 
 
 def test_live_windows_preview_confirm_and_retry(live):

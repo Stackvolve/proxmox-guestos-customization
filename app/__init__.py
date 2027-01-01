@@ -115,6 +115,9 @@ from app import catalog_api  # noqa: E402,F401
 from app.extensions import load_extensions  # noqa: E402
 
 load_extensions(app)
+from app.domain_profiles import warn_if_ignored  # noqa: E402
+
+warn_if_ignored()
 from app.schema import ensure_task_schema  # noqa: E402
 
 with app.app_context():

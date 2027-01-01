@@ -134,6 +134,7 @@
 
     <div class="wizard-panel" data-step="1" hidden>
         <h2 class="step-title">Network</h2>
+        {% if profiles_enabled %}
         <div class="form-check mb-2" id="use_domain_profile_network_group">
             <input type="checkbox" class="form-check-input" id="use_domain_profile_network">
             <label class="form-check-label" for="use_domain_profile_network">Use domain profile for DNS/VLAN</label>
@@ -150,6 +151,7 @@
             <div class="form-text">Applies this profile’s DNS and VLAN. Uncheck above to edit those fields manually.</div>
             <div class="invalid-feedback"></div>
         </div>
+        {% endif %}
         <div class="mb-3">
             <label for="bridge" class="form-label">Bridge</label>
             <select name="bridge" id="bridge" class="form-select" data-required="true">
@@ -207,6 +209,7 @@
             <div class="form-text" id="dns_servers_join_hint">
                 DNS for the VM's network card. When joining a domain, point it at
                 your domain controllers.
+                {% if profiles_enabled %}
                 <details class="form-details">
                     <summary>More details</summary>
                     With <strong>Use Domain Profile Credentials</strong> checked, the
@@ -215,6 +218,7 @@
                     profile's DNS instead of this field, so join passwords never go to a
                     resolver typed in here.
                 </details>
+                {% endif %}
             </div>
             <div class="invalid-feedback"></div>
         </div>
@@ -262,6 +266,7 @@
             <div class="invalid-feedback"></div>
         </div>
         <div id="domain_fields" hidden>
+            {% if profiles_enabled %}
             <p class="form-text" id="domain_profile_cred_hint">
                 Select a domain profile under Network to use profile credentials, or uncheck below and type them.
             </p>
@@ -285,6 +290,12 @@
                 </div>
                 <div class="invalid-feedback"></div>
             </div>
+            {% elif profiles_ignored %}
+            <p class="form-text">
+                The saved domain profiles are not used: they need GuestOS Enterprise. Enter the domain
+                and account below.
+            </p>
+            {% endif %}
             {% if workflow_flags.odj %}
             <div class="mb-3" id="join_dns_group" hidden>
                 <label for="join_dns_servers" class="form-label">DNS Servers (comma-separated)</label>
@@ -351,6 +362,7 @@
                     </div>
                 </div>
             </div>
+            {% if profiles_enabled %}
             <div class="mb-3" id="domain_profile_test_group">
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="test_domain_profile_btn">
                     Test profile credentials
@@ -363,6 +375,7 @@
                     domain default is still that container.
                 </div>
             </div>
+            {% endif %}
             <div class="alert alert-warning py-2 mb-3" id="domain_cred_test_continue_note" hidden role="status">
                 Domain join credentials could not be validated from the GuestOS host.
                 You can continue — the in-clone probe still runs after the VM has network.

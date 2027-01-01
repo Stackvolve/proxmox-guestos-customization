@@ -192,7 +192,7 @@ def classify_ldap_error(exc: BaseException | str) -> tuple[str, str]:
 
 
 def uses_profile_credentials(data: dict) -> bool:
-    """True when join secrets come from ``DOMAIN_PROFILES``, not the request."""
+    """True when join secrets come from a domain profile, not the request."""
     from app.util import as_bool as _as_bool
 
     if not (data.get('domain_profile') or '').strip():
@@ -210,13 +210,9 @@ def credential_dns_servers(data: dict | None) -> list[str]:
     payload = data if isinstance(data, dict) else {}
     if uses_profile_credentials(payload):
         name = (payload.get('domain_profile') or '').strip()
-        profile = {}
-        try:
-            from flask import current_app
+        from app.domain_profiles import find
 
-            profile = (current_app.config.get('DOMAIN_PROFILES') or {}).get(name) or {}
-        except RuntimeError:
-            profile = {}
+        profile = find(name) or {}
         raw = (profile.get('dns_servers') or '').strip()
         if not raw:
             return []

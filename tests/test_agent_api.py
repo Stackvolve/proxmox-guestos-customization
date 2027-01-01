@@ -6,7 +6,7 @@ import contextlib
 
 import pytest
 
-pytestmark = pytest.mark.api
+pytestmark = [pytest.mark.api, pytest.mark.usefixtures('domain_profiles_on')]
 
 TOKEN = 'agent-token'
 AUTH = {'Authorization': f'Bearer {TOKEN}'}
