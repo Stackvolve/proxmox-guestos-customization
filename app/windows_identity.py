@@ -124,6 +124,7 @@ SPEC_ALLOWED_KEYS = frozenset({
 })
 
 SPEC_SECRET_KEYS = frozenset({
+    'local_admin_password',
     'administrator_password',
     'domain_password',
     'domain_username',

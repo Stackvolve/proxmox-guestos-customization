@@ -17,11 +17,11 @@ A caller can check which parts a server offers with `GET /api/version`:
 ```json
 {
   "version": "...",
-  "change_contract": {"version": 1, "features": ["idempotency_key", "change_ref", "dry_run", "pool"]}
+  "change_contract": {"version": 1, "features": ["idempotency_key", "change_ref", "dry_run", "pool", "local_admin_user"]}
 }
 ```
 
-`features` only grows within one contract version. A caller should check for the feature it needs, not for a GuestOS version. This matters most for `pool`: a server without that feature ignores the field and builds the VM outside any pool. `completion_callback` is listed only when the server has callbacks configured.
+`features` only grows within one contract version. A caller should check for the feature it needs, not for a GuestOS version. This matters most for `pool`: a server without that feature ignores the field and builds the VM outside any pool. The same goes for `local_admin_user`: without the feature, the account is missing. `completion_callback` is listed only when the server has callbacks configured.
 
 ## Idempotency key
 
@@ -108,6 +108,20 @@ Send `pool` in the JSON body of a start to create the VM in that Proxmox resourc
 - **Where you see it:** `options.pool` in the dry run answer and on each job.
 
 If the pool is deleted between the start and the clone, Proxmox refuses the clone and the job fails. The VM is never built outside the pool instead.
+
+## A second local administrator (Windows)
+
+Send `local_admin_user` and `local_admin_password` in a single Windows start to give a person their own local account with administrator rights, next to `Administrator`, which keeps its own password:
+
+```json
+{"template_vmid": 100, "hostname": "web-01", "administrator_password": "...", "local_admin_user": "rita.meyer", "local_admin_password": "...", ...}
+```
+
+- **Name:** 1 to 20 letters, digits, `.`, `_` and `-`, starting with a letter. Names that Windows uses itself and the VM's own hostname are refused.
+- **Refused with 400 and `errors.local_admin_user`:** a name that cannot be used, or one of the two fields without the other. Batches refuse both fields.
+- **If Windows did not create the account,** the job fails. It never reports a VM as ready without it.
+- **Secrets:** the password is handled like `administrator_password`. It is in no job record and no log, and the answer file is deleted in the VM. `options.local_admin_user` shows the name.
+- **Linux** needs no extra field: `ciuser` names the account.
 
 ## Completion callback
 

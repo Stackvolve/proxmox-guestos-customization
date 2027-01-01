@@ -1088,6 +1088,17 @@ components:
         administrator_password:
           type: string
           description: Local Administrator password. Wins over admin_secret when both are sent.
+        local_admin_user:
+          type: string
+          maxLength: 20
+          pattern: '^[A-Za-z][A-Za-z0-9._-]{0,19}$'
+          description: >
+            Optional second local account with administrator rights, for a person.
+            Needs local_admin_password. Single starts only. See
+            docs/CHANGE_CONTRACT.md.
+        local_admin_password:
+          type: string
+          description: Password of local_admin_user. Never returned by the API.
         admin_secret:
           type: string
           description: >

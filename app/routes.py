@@ -48,7 +48,7 @@ from app.provision_limits import (
 )
 from app.bulk_validate import validate_bulk_items
 from app.admin_secrets import resolve_admin_password
-from app.validators import ValidationError, is_blank, validate_pool
+from app.validators import ValidationError, is_blank, validate_local_admin, validate_pool
 from app.util import public_error_text
 from app.extensions import registry as extensions
 from app.auth import requires
@@ -327,7 +327,7 @@ def _admit_domain_directory_checks(data):
 _REQUEST_ID_MAX = 64
 # What callers can rely on (docs/CHANGE_CONTRACT.md). ``features`` only grows
 # within one ``version``.
-CHANGE_CONTRACT = {'version': 1, 'features': ['idempotency_key', 'change_ref', 'dry_run', 'pool']}
+CHANGE_CONTRACT = {'version': 1, 'features': ['idempotency_key', 'change_ref', 'dry_run', 'pool', 'local_admin_user']}
 _CHANGE_REF_MAX = 128
 _CHANGE_REF_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/#-]*$')
 
@@ -1227,6 +1227,11 @@ def start_sysprep_workflow():
     except ValidationError as e:
         msg = public_error_text(e)
         return _json_field_error(msg, administrator_password=msg)
+    try:
+        validate_local_admin(data)
+    except ValidationError as e:
+        msg = public_error_text(e)
+        return _json_field_error(msg, local_admin_user=msg)
 
     # Validate template with resolved remotes, but never enqueue PVE secrets.
     from app.remotes import attach_pve_override
@@ -1610,6 +1615,9 @@ def start_sysprep_bulk_workflow():
         if key in shared or any(isinstance(i, dict) and key in i for i in items):
             msg = f'{key} applies to the whole batch: send it at the top level {where}'.rstrip() + '.'
             return _json_field_error(msg, **{key: msg})
+    for key in ('local_admin_user', 'local_admin_password'):
+        if any(isinstance(i, dict) and not is_blank(i.get(key)) for i in (shared, *items)):
+            return _json_field_error(f'{key} is only available for single starts.', **{key: 'Not available for bulk.'})
     change_ref, err = _change_ref_from_request(payload)
     if err:
         return err

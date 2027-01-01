@@ -103,6 +103,17 @@
                             <PlainText>true</PlainText>
                         </Password>
                     </LocalAccount>
+                    {% if local_admin_user %}
+                    <LocalAccount wcm:action="add">
+                        <Name>{{ local_admin_user }}</Name>
+                        <DisplayName>{{ local_admin_user }}</DisplayName>
+                        <Group>Administrators</Group>
+                        <Password>
+                            <Value>{{ local_admin_password }}</Value>
+                            <PlainText>true</PlainText>
+                        </Password>
+                    </LocalAccount>
+                    {% endif %}
                 </LocalAccounts>
             </UserAccounts>
             {# No AutoLogon / FirstLogonCommands: GuestOS-Setup (SYSTEM AtStartup) runs setup.ps1. #}
