@@ -77,6 +77,18 @@ def test_missing_template_folder_fails_the_addon(addon, tmp_path):
     assert reg.loaded == [] and reg.failed and reg.template_folders == []
 
 
+def test_an_addon_can_put_a_line_at_the_foot_of_every_page(addon, client):
+    foot = Blueprint('foot_ui_test', __name__)
+    foot.app_context_processor(lambda: {'page_footer': 'Acme & <b>Sons</b>'})
+    before = list(flask_app.template_context_processors[None])
+    try:
+        addon(lambda reg, app: reg.add_blueprint(foot))
+        assert b'<footer class="app-footer">Acme &amp; &lt;b&gt;Sons&lt;/b&gt;</footer>' in client.get('/login').data
+    finally:
+        flask_app.template_context_processors[None][:] = before
+    assert b'app-footer' not in client.get('/login').data  # Community has none
+
+
 def test_blueprint_and_menu_item(addon, client, monkeypatch):
     def register(reg, app):
         reg.add_blueprint(acme)
