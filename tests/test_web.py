@@ -173,6 +173,7 @@ def test_login_shows_app_version(client):
     assert client.application.config['APP_VERSION'].encode() in resp.data
 
 
+@pytest.mark.usefixtures('domain_profiles_on')
 def test_sysprep_form_wizard_includes_csrf_and_payload_fields(client, monkeypatch):
     monkeypatch.setattr(
         'app.routes.get_network_bridges',
@@ -216,7 +217,7 @@ def test_sysprep_form_wizard_includes_csrf_and_payload_fields(client, monkeypatc
 @pytest.mark.parametrize('profiles, ticked', [
     ({}, False), ({'Lab': {'domain_name': 'lab.test', 'dns_servers': '10.0.0.10'}}, True)])
 def test_profile_credentials_are_the_default_only_when_a_profile_exists(
-        client, app, monkeypatch, profiles, ticked):
+        client, app, monkeypatch, domain_profiles_on, profiles, ticked):
     """Without profiles, joining a domain must go straight to typing the credentials."""
     monkeypatch.setitem(app.config, 'DOMAIN_PROFILES', profiles)
     monkeypatch.setattr('app.routes.get_network_bridges', lambda: [{'iface': 'vmbr0'}])
@@ -301,7 +302,7 @@ def test_sysprep_form_get_deep_link(client, monkeypatch):
     assert b'name="remote_id"' in resp.data
     assert b'value="lab"' in resp.data
 
-def test_start_sysprep_unknown_profile_returns_field_errors(client, monkeypatch):
+def test_start_sysprep_unknown_profile_returns_field_errors(client, monkeypatch, domain_profiles_on):
     class _Task:
         @staticmethod
         def delay(*args, **kwargs):

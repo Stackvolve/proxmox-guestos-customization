@@ -14,7 +14,7 @@ from app.extensions import OfflineJoinUnavailable, registry
 from app.models import Task
 from tests.test_sysprep_workflow_smoke import _patch_workflow_side_effects, _workflow_data
 
-pytestmark = pytest.mark.api
+pytestmark = [pytest.mark.api, pytest.mark.usefixtures('domain_profiles_on')]
 
 PASSWORD = 'J0in-Secret!äß'
 BLOB = 'QUJDREVGRw=='

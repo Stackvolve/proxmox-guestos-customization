@@ -12,8 +12,15 @@
 > password (off by default). Without such an add-on nothing changes. In the
 > Windows form, joining a domain no longer locks DNS and VLAN when no domain
 > profile fills them in. An offline domain join now needs DNS servers, typed or
-> in the domain profile. This candidate is not `latest`, and the commands below
-> install 2.13.0.
+> in the domain profile.
+>
+> **Can break an existing setup: domain profiles (`DOMAIN_PROFILES_JSON`) now need
+> GuestOS Enterprise.** Community still joins domains: enter the domain, account
+> and password for each build. A build, script or spec that names a profile is
+> refused with a clear message, and the saved profiles are ignored. See
+> [Domain profiles](docs/AD_VALIDATION.md#community-no-domain-profiles).
+>
+> This candidate is not `latest`, and the commands below install 2.13.0.
 >
 > **2.13.0 — Windows 11 builds no longer depend on Windows' own first start.**
 > That app can crash and leave a VM at "Why did my PC restart?". GuestOS now
@@ -227,7 +234,7 @@ cd proxmox-guestos-customization
 cp .env.example .env
 # Required: SECRET_KEY, PROXMOX_HOST/USER/PASSWORD.
 # Compose HTTPS: GUESTOS_TLS_HOST, BEHIND_REVERSE_PROXY=True; set PRIMARY_BRIDGE to your PVE bridge.
-# Optional: GUESTOS_API_TOKEN / GUESTOS_LAUNCH_SECRET (PDM), DOMAIN_PROFILES_JSON, etc.
+# Optional: GUESTOS_API_TOKEN / GUESTOS_LAUNCH_SECRET (PDM), etc.
 chmod +x deploy/caddy/gen-selfsigned.sh
 ./deploy/caddy/gen-selfsigned.sh "$GUESTOS_TLS_HOST"   # lab self-signed; use real certs in prod
 docker compose up -d --build   # need Compose v2; on Podman prefer: podman compose up -d --build
@@ -341,7 +348,7 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 
 | Variable | Default | Notes |
 |----------|---------|--------|
-| `DOMAIN_PROFILES_JSON` | `{}` | Named AD / DNS / VLAN profiles for domain join |
+| `DOMAIN_PROFILES_JSON` | `{}` | GuestOS Enterprise only, since 2.14.0: named AD / DNS / VLAN profiles for domain join. Community ignores it. |
 | `DOMAIN_JOIN_CRED_PROBE` | `true` | Pre-Sysprep in-clone QGA LDAP/ADSI credential check |
 | `DOMAIN_JOIN_CRED_PROBE_WAIT_SECONDS` | `90` | Max wait for guest IP during cred probe |
 | `DOMAIN_JOIN_VALIDATE_OU` | `true` | Admit refuses `CN=Computers`, other non-OU DNs, and a blank Target OU whose domain default is still that container. Lab-only: `false` to let those through |

@@ -27,7 +27,8 @@ possible; this is a community project, not a commercial SLA.
 GuestOS is an **ops automation sidecar**. It typically holds:
 
 - Proxmox VE API credentials (clone / configure / guest agent)
-- Optional AD domain-join credentials (`DOMAIN_PROFILES_JSON`)
+- Optional AD domain-join credentials (`DOMAIN_PROFILES_JSON`; GuestOS Enterprise only since 2.14.0,
+  but remove the setting after an upgrade, because the passwords stay in the file)
 - UI session secret, API tokens, and PDM launch HMAC secret
 
 Compromise of the GuestOS host or its `.env` is roughly equivalent to those

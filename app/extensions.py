@@ -185,7 +185,7 @@ class Registry:
 
     # Fields an add-on can change; restored if its register() fails.
     _HOOK_FIELDS = (
-        '_edition', '_offline_join', '_auth_backend', '_authorizer',
+        '_edition', '_offline_join', '_domain_profiles', '_auth_backend', '_authorizer',
         'template_folders', 'blueprints', 'nav_items', 'permissions',
     )
 
@@ -197,6 +197,7 @@ class Registry:
         self.failed: list[FailedExtension] = []
         self._edition = COMMUNITY
         self._offline_join: Optional[OfflineJoinProvider] = None
+        self._domain_profiles = False
         self._auth_backend: Optional[AuthBackend] = None
         self._authorizer: Optional[Authorizer] = None
         self.template_folders: list[str] = []
@@ -273,6 +274,19 @@ class Registry:
         except Exception:  # noqa: BLE001 - the caller decides what happens without a blob
             log.exception('offline join provider %r failed', getattr(provider, 'name', '?'))
             return None
+
+    # --- domain profiles ---------------------------------------------------------
+    @property
+    def domain_profiles_enabled(self) -> bool:
+        return self._domain_profiles
+
+    def enable_domain_profiles(self) -> None:
+        """Use the named profiles in ``app.config['DOMAIN_PROFILES']``.
+
+        Community ignores them. The add-on may also replace that config value with
+        its own mapping; the core reads it again for every request and job.
+        """
+        self._domain_profiles = True
 
     # --- sign-in -----------------------------------------------------------------
     @property

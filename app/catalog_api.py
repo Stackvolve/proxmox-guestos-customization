@@ -13,7 +13,7 @@ import logging
 
 from flask import jsonify, request
 
-from app import app
+from app import app, domain_profiles
 from app.admin_secrets import admin_secret_names
 from app.api_auth import login_or_api_token_required
 from app.auth import requires
@@ -146,7 +146,7 @@ def api_list_domain_profiles():
     if request.method == 'OPTIONS':
         return ('', 204)
     profiles = []
-    for name, details in sorted((app.config.get('DOMAIN_PROFILES') or {}).items()):
+    for name, details in sorted(domain_profiles.profiles().items()):
         details = details if isinstance(details, dict) else {}
         entry = {'name': name}
         for key in _SAFE_PROFILE_KEYS:
@@ -156,7 +156,7 @@ def api_list_domain_profiles():
             details.get('domain_username') and details.get('domain_password')
         )
         profiles.append(entry)
-    return jsonify({'domain_profiles': profiles, 'count': len(profiles)})
+    return jsonify({'domain_profiles': profiles, 'count': len(profiles), 'enabled': domain_profiles.enabled()})
 
 
 @app.route('/api/admin_secrets', methods=['GET', 'OPTIONS'])

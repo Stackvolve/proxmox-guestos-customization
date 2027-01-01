@@ -533,6 +533,9 @@ paths:
                           type: boolean
                   count:
                     type: integer
+                  enabled:
+                    type: boolean
+                    description: False in the Community edition, where the list is always empty.
         '401':
           description: Unauthorized
   /api/admin_secrets:
@@ -1128,10 +1131,10 @@ components:
             for Evaluation SKUs or when guest edition cannot be read.
         domain_profile:
           type: string
-          description: Named profile from DOMAIN_PROFILES_JSON; fills blank DNS/VLAN (does not join by itself).
+          description: Domain profile by name; fills blank DNS/VLAN (does not join by itself). GuestOS Enterprise only, refused with 400 in Community.
         use_domain_profile_credentials:
           type: boolean
-          description: With join_domain, use the join account stored in that profile.
+          description: With join_domain, use the join account stored in that profile. Default true in GuestOS Enterprise, false in Community.
         join_domain:
           type: boolean
           default: false

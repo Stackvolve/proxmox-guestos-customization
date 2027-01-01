@@ -1,6 +1,23 @@
 # Active Directory join validation
 
-GuestOS can join clones to AD from `setup.ps1` using credentials from `DOMAIN_PROFILES_JSON` (or form fields when profile credentials are disabled).
+GuestOS can join clones to AD from `setup.ps1` using the account and password entered for the build, or those of a domain profile (GuestOS Enterprise).
+
+## Community: no domain profiles
+
+Since 2.14.0 domain profiles need GuestOS Enterprise. Community joins domains with what
+you enter for each build. After an upgrade from an earlier Community version:
+
+- **Web page:** tick **Join Domain** and enter the domain, account and password. Enter DNS and
+  VLAN under **Network**.
+- **API and scripts:** replace `domain_profile` with `dns_servers`, `vlan`, `domain_ou`,
+  `domain_name`, `domain_username` and `domain_password`.
+- **Specs:** open each spec that names a profile and save it once. Specs never store passwords.
+- **AI tools (MCP):** they never accept passwords, so they cannot join a domain in Community.
+- **Settings:** remove `DOMAIN_PROFILES_JSON` from `.env`. It is not used, and it holds passwords.
+
+A request that still names a profile is refused (HTTP 400). No VM is made without its domain.
+
+## Domain profiles (Enterprise)
 
 A domain profile under **Network** (single Customize) is only a DNS/VLAN shortcut
 (blank fields filled from the profile). **Join domain** is a separate step and
@@ -161,7 +178,7 @@ credential-based `JoinDomain` path was abandoned (always `0x52e`, ~15 min cost).
 
 ## Operator checklist (live)
 
-1. Replace placeholder entries in `DOMAIN_PROFILES_JSON` with your AD domain, join account (UPN or `DOMAIN\user`), DNS IPs, optional VLAN/OU.
+1. Enterprise: replace placeholder entries in `DOMAIN_PROFILES_JSON` (or on the Domain profiles page) with your AD domain, join account (UPN or `DOMAIN\user`), DNS IPs, optional VLAN/OU.
 2. `python3 scripts/ad_join_validate.py --check-dns --require-real-ad` → must exit 0.
 3. Optionally **Test profile credentials** / **Test credentials** in the Customize UI (or `POST /api/domain/test_credentials`).
 4. From GuestOS (or PDM Customize), run Clone+Sysprep on a **disposable** template clone:

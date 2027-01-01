@@ -590,32 +590,6 @@ def collect_pve_credentials(existing: dict, advanced=False) -> tuple[dict, dict]
                 raise
 
 
-def add_domain_profile(raw: str) -> str:
-    """Ask for one domain profile and add it to those already in DOMAIN_PROFILES_JSON."""
-    profiles = {} if example_profiles(raw or '') else parse_profiles(raw or '')
-    if profiles:
-        say('INFO', 'Saved domain profiles: ' + ', '.join(profiles))
-    name = prompt('Profile name', 'Lab')
-    if name in profiles and not prompt_bool(f'Replace the saved profile {name!r}', False):
-        say('INFO', f'Kept the saved profile {name!r}')
-        return raw
-    profile = {
-        'dns_servers': prompt('Domain DNS servers (comma-separated)'),
-        'domain_name': prompt('Domain name'),
-        'domain_username': prompt('Join username (user@domain or DOMAIN\\user)'),
-        'domain_password': prompt_secret('Join password'),
-    }
-    ou = prompt('Optional target OU (OU=… DN)')
-    vlan = prompt('Optional VLAN')
-    if ou:
-        profile['domain_ou'] = ou
-    if vlan:
-        if not vlan.isdigit():
-            raise InstallError('The VLAN must be a number')
-        profile['vlan'] = int(vlan)
-    return json.dumps({**profiles, name: profile}, separators=(',', ':'))
-
-
 def choose_bridge(existing: dict, inventory: dict, advanced=False) -> str:
     saved = existing.get('PRIMARY_BRIDGE') or ''
     found = sorted({iface for items in inventory['bridges'].values() for iface in items if iface})
@@ -651,7 +625,7 @@ def collect_interactive(existing: dict, advanced=False) -> dict:
         collect_advanced(values, existing, has_cert)
     else:
         say('INFO', 'Defaults used for the rest. Run again with --advanced for the resource pool, '
-                    'Windows setup CD, domain profiles, PDM, and Redis password.')
+                    'Windows setup CD, PDM, and Redis password.')
         if values['_LAB_TLS']:
             say('INFO', 'A self-signed certificate will be created, so browsers show a warning at first')
     values['_START'] = prompt_bool('Write the settings and start GuestOS now', True)
@@ -681,8 +655,6 @@ def collect_advanced(values: dict, existing: dict, has_cert: bool) -> None:
         'GuestOS is behind Caddy or another TLS proxy',
         as_bool(existing.get('BEHIND_REVERSE_PROXY'), True),
     ) else 'False'
-    if prompt_bool('Add a domain-join profile', False):
-        values['DOMAIN_PROFILES_JSON'] = add_domain_profile(values.get('DOMAIN_PROFILES_JSON') or '')
     for key, label, size in (
         ('GUESTOS_LAUNCH_SECRET', 'Use a PDM launch secret', 32),
         ('REDIS_PASSWORD', 'Use a Redis password (recommended outside the lab)', 16),
@@ -861,7 +833,7 @@ def build_parser():
     parser.add_argument('--windows-storage')
     parser.add_argument('--cd-encrypt', action='store_true')
     parser.add_argument('--tls-host')
-    parser.add_argument('--domain-profiles', help='DOMAIN_PROFILES_JSON value')
+    parser.add_argument('--domain-profiles', help='DOMAIN_PROFILES_JSON value (used by GuestOS Enterprise only)')
     parser.add_argument('--lab-tls', action='store_true', help='Generate a lab self-signed certificate')
     parser.add_argument('--start', action='store_true', help='Start Compose after writing .env')
     parser.add_argument('--build', action='store_true', help='Pass --build to docker compose up')

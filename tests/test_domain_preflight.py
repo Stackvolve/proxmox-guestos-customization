@@ -1,6 +1,10 @@
 """Unit tests for AD domain-join operational preflight."""
 
+import pytest
+
 from app.domain_preflight import check_domain_join_preflight
+
+pytestmark = pytest.mark.usefixtures('domain_profiles_on')
 
 
 def test_preflight_skips_when_join_not_requested():
