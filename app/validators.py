@@ -60,6 +60,36 @@ def validate_vlan(value):
     return n
 
 
+_LOCAL_ADMIN = re.compile(r'[A-Za-z][A-Za-z0-9._-]{0,19}\Z')
+# Windows makes or uses these itself, or setup.ps1 removes them.
+_LOCAL_ADMIN_TAKEN = re.compile(
+    r'(administrators?|guests?|defaultaccount|wdagutilityaccount|system|localservice|networkservice|users?|'
+    r'guestosoobe|defaultuser\d+|con|prn|aux|nul|com\d|lpt\d)\Z', re.IGNORECASE)
+
+
+def validate_local_admin(data):
+    """Check ``local_admin_user`` and its password: a second local administrator on a Windows clone.
+
+    The name goes into setup.ps1, so only these characters may pass. Blank
+    means no such account, and then neither key stays in ``data``.
+    """
+    user = data.pop('local_admin_user', None)
+    password = data.pop('local_admin_password', None)
+    user = '' if is_blank(user) else user
+    if not user and is_blank(password):
+        return
+    if not isinstance(user, str) or not _LOCAL_ADMIN.match(user) or user.endswith('.'):
+        raise ValidationError(
+            'local_admin_user must be 1 to 20 letters, digits, dots, hyphens or underscores, '
+            'start with a letter and not end with a dot.')
+    host = str(data.get('hostname') or '').split('.')[0]
+    if _LOCAL_ADMIN_TAKEN.match(user) or user.lower() == host.lower():
+        raise ValidationError(f'local_admin_user cannot be {user}: Windows uses that name itself.')
+    if not isinstance(password, str) or is_blank(password):
+        raise ValidationError('local_admin_password is required with local_admin_user.')
+    data['local_admin_user'], data['local_admin_password'] = user, password
+
+
 def is_blank(value):
     """True for None and for empty or whitespace-only text."""
     return value is None or (isinstance(value, str) and not value.strip())

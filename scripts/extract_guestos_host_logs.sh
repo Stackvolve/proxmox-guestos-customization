@@ -96,7 +96,7 @@ else:
     ).fetchall()
 
 secret_keys = {
-    "administrator_password", "domain_password", "domain_join_b64",
+    "administrator_password", "local_admin_password", "domain_password", "domain_join_b64",
     "cipassword", "sshkeys", "password",
 }
 

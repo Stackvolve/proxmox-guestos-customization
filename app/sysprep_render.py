@@ -18,6 +18,7 @@ from app.validators import (
     validate_ipv4,
     validate_ipv6,
     validate_ipv6_prefix,
+    validate_local_admin,
     validate_locale,
     validate_mac,
     validate_netmask,
@@ -100,6 +101,7 @@ def _validate_sysprep_network(data):
     """
     if data.get('hostname'):
         data['hostname'] = validate_hostname(data['hostname'])
+    validate_local_admin(data)  # again: its name goes into setup.ps1 as it is
 
     data['timezone'] = validate_timezone(data.get('timezone') or DEFAULT_TIMEZONE)
     data['locale'] = validate_locale(data.get('locale') or DEFAULT_LOCALE)

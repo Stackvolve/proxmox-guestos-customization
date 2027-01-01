@@ -920,7 +920,9 @@ $keepLocalUsers = @(
     'Administrator',
     'Guest',
     'DefaultAccount',
-    'WDAGUtilityAccount'
+    'WDAGUtilityAccount'{% if local_admin_user %},
+    '{{ local_admin_user }}'  # from local_admin_user; the answer file made it{% endif %}
+
 )
 # Snapshot first: removing users while Get-LocalUser is still enumerating
 # ended the enumeration early and skipped later names (template user "rl").
@@ -973,6 +975,17 @@ Restore-GuestOsStorePolicy
 # DefaultPassword should already be absent without AutoLogon).
 Remove-Item -LiteralPath 'C:\Windows\System32\Sysprep\unattended.xml' -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath 'C:\Windows\Panther\unattend.xml' -Force -ErrorAction SilentlyContinue
+
+{% if local_admin_user %}
+# The person who asked for this VM gets this login, so a build without it has failed.
+$localAdmin = Get-LocalUser -Name '{{ local_admin_user }}' -ErrorAction SilentlyContinue
+if (-not $localAdmin) { throw "The local account '{{ local_admin_user }}' was not created." }
+if (-not $localAdmin.Enabled) { $localAdmin | Enable-LocalUser -ErrorAction Stop }
+# By SID: the group has another name on a Windows in another language.
+try { Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $localAdmin.SID -ErrorAction Stop }
+catch { if ($_.FullyQualifiedErrorId -notlike 'MemberExists*') { throw } }
+Write-Output "setup.ps1: Local account '{{ local_admin_user }}' is ready."
+{% endif %}
 
 {% if agent_pin %}
 # --- Guest agent on one CPU (WINDOWS_AGENT_PIN) -----------------------------

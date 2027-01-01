@@ -5,6 +5,7 @@ import json
 
 _SECRET_KEYS = frozenset({
     'administrator_password',
+    'local_admin_password',
     'domain_password',
     'domain_join_b64',
     'cipassword',
@@ -28,6 +29,7 @@ def build_task_options(data: dict | None) -> dict:
     _set('bridge', (raw.get('bridge') or '').strip() or None)
     if raw.get('file_delivery') == 'cd':
         out['file_delivery'] = 'cd'
+    _set('local_admin_user', (raw.get('local_admin_user') or '').strip() or None)
     _set('pool', (raw.get('pool') or '').strip() or None)
     vlan = raw.get('vlan')
     if vlan not in (None, '', 'None'):

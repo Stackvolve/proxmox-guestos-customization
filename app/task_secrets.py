@@ -15,8 +15,9 @@ from app import app
 
 _log = logging.getLogger(__name__)
 
-_SECRET_KEYS = ('administrator_password', 'domain_password', 'cipassword')
+_SECRET_KEYS = ('administrator_password', 'local_admin_password', 'domain_password', 'cipassword')
 _VERIFY_SCRUB_KEYS = (
+    'local_admin_password',
     'administrator_password',
     'domain_password',
     'domain_join_b64',
