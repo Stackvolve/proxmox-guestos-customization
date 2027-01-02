@@ -6,7 +6,7 @@
 
 **Current release: [2.13.0](https://github.com/Stackvolve/proxmox-guestos-customization/releases/tag/v2.13.0)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
 
-> **2.14.0-rc.4 — release candidate, for tests.** When an add-on prepares the
+> **2.14.0-rc.5 — release candidate, for tests.** When an add-on prepares the
 > domain join before Sysprep, the join password no longer goes into the VM.
 > `DOMAIN_JOIN_REQUIRE_OFFLINE=true` stops a build instead of using the
 > password (off by default). Without such an add-on nothing changes. In the
@@ -15,6 +15,12 @@
 > in the domain profile. Through the API, a Windows build can create a second local
 > administrator account for a person, next to `Administrator`. See
 > [the change contract](docs/CHANGE_CONTRACT.md#a-second-local-administrator-windows).
+>
+> **Specs are now VM presets,** for Windows and for Linux. They stay optional, and
+> the saved ones keep working as Windows presets. Wrong values are refused when a
+> preset is saved. A Linux build through the API that names an unknown or a Windows
+> preset is now refused; before, the preset was ignored. See
+> [the change contract](docs/CHANGE_CONTRACT.md#vm-presets).
 >
 > **Can break an existing setup: domain profiles (`DOMAIN_PROFILES_JSON`) now need
 > GuestOS Enterprise.** Community still joins domains: enter the domain, account
