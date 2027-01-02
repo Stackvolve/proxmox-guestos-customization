@@ -1087,7 +1087,7 @@ def linux_verify_task(self, task_id, vmid, data):
                         update_task_progress(
                             task_id,
                             98,
-                            "Powering off, detaching Cloud-Init, powering on...",
+                            "Shutting down, detaching Cloud-Init, powering on...",
                         )
                         try:
                             result = freeze_linux_cloudinit(vmid, clear_ci_fields=True)

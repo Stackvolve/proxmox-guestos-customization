@@ -122,7 +122,7 @@
     {{ field('ipv6_gateway', 'IPv6 gateway', placeholder='2001:db8::1') }}
   </div>
   {% if not windows %}
-  {{ check('detach_cloudinit_after_ready', 'Remove the Cloud-Init drive when the VM is ready') }}
+  {{ check('detach_cloudinit_after_ready', 'Remove the Cloud-Init drive when the VM is ready (restarts it once)') }}
   {% endif %}
 
   <div class="d-flex gap-2 mt-4">
