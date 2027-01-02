@@ -6,7 +6,7 @@
 
 **Current release: [2.13.0](https://github.com/Stackvolve/proxmox-guestos-customization/releases/tag/v2.13.0)** — community project for **guest OS customization** of Windows (**Sysprep**) and Linux (**cloud-init**) VMs in Proxmox VE (golden image template → clone → customize), including **bulk Win11 desktop provisioning** with safeguards.
 
-> **2.14.0-rc.5 — release candidate, for tests.** When an add-on prepares the
+> **2.14.0-rc.6 — release candidate, for tests.** When an add-on prepares the
 > domain join before Sysprep, the join password no longer goes into the VM.
 > `DOMAIN_JOIN_REQUIRE_OFFLINE=true` stops a build instead of using the
 > password (off by default). Without such an add-on nothing changes. In the
@@ -21,6 +21,10 @@
 > preset is saved. A Linux build through the API that names an unknown or a Windows
 > preset is now refused; before, the preset was ignored. See
 > [the change contract](docs/CHANGE_CONTRACT.md#vm-presets).
+>
+> When GuestOS removes the Cloud-Init drive of a finished Linux VM
+> (`detach_cloudinit_after_ready`, off by default), Linux now shuts down first
+> instead of losing its power, and the VM always starts again.
 >
 > **Can break an existing setup: domain profiles (`DOMAIN_PROFILES_JSON`) now need
 > GuestOS Enterprise.** Community still joins domains: enter the domain, account
