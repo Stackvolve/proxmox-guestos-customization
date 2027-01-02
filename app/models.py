@@ -161,7 +161,7 @@ class Task(db.Model):
 
 
 class CustomizationSpec(db.Model):
-    """Named reusable customization presets (non-secret fields only)."""
+    """A VM preset (app.specs): named defaults for new VMs, never a password."""
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(128), nullable=False, unique=True, index=True)
     description = db.Column(db.String(512), default='')
@@ -177,6 +177,10 @@ class CustomizationSpec(db.Model):
         except (TypeError, ValueError, json.JSONDecodeError):
             return {}
         return data if isinstance(data, dict) else {}
+
+    @property
+    def os_family(self):
+        return 'linux' if self.payload().get('os_family') == 'linux' else 'windows'
 
     def set_payload(self, data):
         import json
@@ -195,6 +199,7 @@ class CustomizationSpec(db.Model):
             'id': self.id,
             'name': self.name,
             'description': self.description or '',
+            'os_family': self.os_family,
             'payload': self.payload(),
             'timestamp': _timestamp_iso(self.timestamp),
             'updated_at': _timestamp_iso(self.updated_at or self.timestamp),

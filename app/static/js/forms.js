@@ -571,86 +571,192 @@
     return nics;
   }
 
-  function applySpecPayload(form, payload) {
-    if (!payload || typeof payload !== 'object') return;
-    function setVal(sel, val) {
-      var el = form.querySelector(sel);
-      if (!el || val === undefined || val === null || val === '') return;
-      if (el.type === 'checkbox') {
-        el.checked = !!val && val !== 'false' && val !== '0';
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return;
-      }
-      el.value = val;
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      el.dispatchEvent(new Event('input', { bubbles: true }));
+  // --- VM presets --------------------------------------------------------------------
+  // Form fields a preset can fill: [key in the preset, id of the field]. The switches come
+  // first, because they show, lock or fill other fields when they change.
+  var PRESET_FIELDS = [
+    ['network_mode', 'network_mode'],
+    ['network_mode', 'bulk_network_input_mode'],
+    ['enable_ipv6', 'enable_ipv6'],
+    ['ipv6_mode', 'ipv6_mode'],
+    ['domain_profile', 'domain_profile'],
+    ['use_profile_credentials', 'use_domain_profile_credentials'],
+    ['use_profile_network', 'use_domain_profile_network'],
+    ['join_domain', 'join_domain_checkbox'],
+    ['timezone', 'timezone'],
+    ['locale', 'locale'],
+    ['workgroup', 'workgroup'],
+    ['cores', 'cores'],
+    ['ram_gb', 'ram_gb'],
+    ['os_disk_gb', 'os_disk_gb'],
+    ['bridge', 'bridge'],
+    ['vlan', 'vlan'],
+    ['ip_address', 'ip_address'],
+    ['netmask_cidr', 'netmask_cidr'],
+    ['netmask', 'netmask'],
+    ['gateway', 'gateway'],
+    ['gateway', 'bulk_gateway'],
+    ['dns_servers', 'dns_servers'],
+    ['dns_servers', 'bulk_dns_servers'],
+    ['ipv6_address', 'ipv6_address'],
+    ['ipv6_prefix', 'ipv6_prefix'],
+    ['ipv6_gateway', 'ipv6_gateway'],
+    ['domain_ou', 'domain_ou'],
+    ['domain_name', 'domain_name'],
+    ['searchdomain', 'searchdomain'],
+    ['ciuser', 'ciuser'],
+    ['sshkeys', 'sshkeys'],
+    ['detach_cloudinit_after_ready', 'detach_cloudinit_after_ready'],
+  ];
+  // With enforced presets these stay as the preset has them, even when it leaves them empty.
+  // Keep in step with the preset policy of the Enterprise add-on, which decides.
+  var PRESET_ALWAYS_LOCKED = ['vlan', 'os_disk_gb', 'join_domain', 'domain_profile', 'use_profile_credentials',
+    'use_profile_network', 'enable_ipv6', 'domain_ou', 'detach_cloudinit_after_ready'];
+
+  function isSet(value) {
+    return value !== undefined && value !== null && value !== '';
+  }
+
+  /** The preset as this form shows it. */
+  function presetValues(payload) {
+    var values = {};
+    var first = (payload.nics || [])[0] || {};
+    ['bridge', 'vlan', 'network_mode', 'gateway', 'netmask', 'netmask_cidr'].forEach(function (key) {
+      if (isSet(first[key])) values[key] = first[key];
+    });
+    Object.keys(payload).forEach(function (key) {
+      if (isSet(payload[key])) values[key] = payload[key];
+    });
+    if (Number(values.ram) > 0) values.ram_gb = Number(values.ram) / 1024;
+    if (values.domain_profile) {
+      values.use_profile_credentials = true;
+      // Values of its own win over those of the profile, so the profile must not fill them.
+      if (!isSet(values.dns_servers) && !isSet(values.vlan)) values.use_profile_network = true;
+    } else if (values.join_domain) {
+      values.use_profile_credentials = false;
     }
-    setVal('#timezone', payload.timezone);
-    setVal('#locale', payload.locale);
-    setVal('#workgroup', payload.workgroup);
-    setVal('#cores', payload.cores);
-    if (payload.ram !== undefined && payload.ram !== null && payload.ram !== '') {
-      var ramMb = Number(payload.ram);
-      if (!isNaN(ramMb) && ramMb > 0) {
-        setVal('#ram_gb', Math.max(1, Math.round(ramMb / 1024)));
-      }
-    } else if (payload.ram_gb !== undefined) {
-      setVal('#ram_gb', payload.ram_gb);
-    }
-    setVal('#bridge', payload.bridge);
-    setVal('#vlan', payload.vlan);
-    setVal('#network_mode', payload.network_mode);
-    setVal('#ip_address', payload.ip_address);
-    setVal('#netmask_cidr', payload.netmask_cidr);
-    setVal('#gateway', payload.gateway);
-    setVal('#dns_servers', payload.dns_servers);
-    if (payload.enable_ipv6 !== undefined) setVal('#enable_ipv6', payload.enable_ipv6);
-    setVal('#ipv6_address', payload.ipv6_address);
-    setVal('#ipv6_prefix', payload.ipv6_prefix);
-    setVal('#ipv6_gateway', payload.ipv6_gateway);
-    setVal('#domain_profile', payload.domain_profile);
-    var useNetCb = form.querySelector('#use_domain_profile_network');
-    if (useNetCb) {
-      useNetCb.checked = !!(payload.domain_profile || '').toString().trim();
-      useNetCb.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-    var profileSelect = form.querySelector('#domain_profile');
-    var dnsEl = form.querySelector('#dns_servers');
-    var vlanEl = form.querySelector('#vlan');
-    // Spec may only store domain_profile; fill blank DNS/VLAN without clobbering
-    // explicit values already applied from the payload.
-    if (profileSelect && (payload.domain_profile || '').toString().trim()) {
-      applyDomainProfile(
-        profileSelect,
-        form._guestosDomainProfiles || {},
-        dnsEl,
-        vlanEl,
-        { overwrite: false }
-      );
-    }
-    setVal('#domain_ou', payload.domain_ou);
-    setVal('#domain_name', payload.domain_name);
-    var joinCb = form.querySelector('#join_domain_checkbox');
-    if (joinCb && payload.join_domain !== undefined) {
-      joinCb.checked = !!payload.join_domain;
-      joinCb.dispatchEvent(new Event('change', { bubbles: true }));
-    }
+    return values;
   }
 
   function wireApplySpec(form) {
     var sel = form.querySelector('#apply_spec');
     if (!sel) return;
-    sel.addEventListener('change', function () {
+    var note = form.querySelector('#apply_spec_note');
+    var locks = sel.dataset.locks === 'true';
+    var fields = PRESET_FIELDS.map(function (pair) {
+      return { key: pair[0], el: form.querySelector('#' + pair[1]) };
+    }).filter(function (f) { return f.el; });
+    var undo = null;
+
+    function read(el) { return el.type === 'checkbox' ? el.checked : el.value; }
+
+    function write(el, value, quiet) {
+      if (el.type === 'checkbox') el.checked = value === true || value === 'true';
+      else el.value = value;
+      if (quiet) return;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      if (el.type !== 'checkbox') el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    function snapshot() { return fields.map(function (f) { return read(f.el); }); }
+
+    /** Write twice: the first round makes the form react, and that can change other fields. */
+    function writeAll(list) {
+      list.forEach(function (item) { write(item.el, item.value, false); });
+      list.forEach(function (item) {
+        if (read(item.el) !== (item.el.type === 'checkbox' ? !!item.value : String(item.value))) {
+          write(item.el, item.value, true);
+        }
+      });
+    }
+
+    /** Take back what the last preset filled in, except where somebody changed it since. */
+    function takeBack() {
+      if (!undo) return;
+      var now = snapshot();
+      var list = [];
+      fields.forEach(function (f, i) {
+        if (now[i] === undo.after[i] && undo.before[i] !== undo.after[i]) {
+          list.push({ el: f.el, value: undo.before[i] });
+        }
+      });
+      undo = null;
+      writeAll(list);
+    }
+
+    function lock(values) {
+      if (!locks) return;
+      fields.forEach(function (f) {
+        var closed = isSet(values[f.key]) || PRESET_ALWAYS_LOCKED.indexOf(f.key) !== -1;
+        // A join without a profile: the person enters the account, and the OU if it is open.
+        if (f.key === 'domain_ou' && !isSet(values.domain_ou) && values.join_domain && !values.domain_profile) {
+          closed = false;
+        }
+        f.el.disabled = !!form._preset && closed;
+      });
+      ['#manage_disks_checkbox', '#add_nic_btn', '#domain_profile_join'].forEach(function (id) {
+        var el = form.querySelector(id);
+        if (el) el.disabled = !!form._preset;
+      });
+    }
+
+    function apply() {
       var opt = sel.options[sel.selectedIndex];
-      if (!opt || !opt.value) return;
-      var raw = opt.getAttribute('data-payload');
-      if (!raw) return;
-      try {
-        applySpecPayload(form, JSON.parse(raw));
-      } catch (e) {
-        console.warn('Failed to apply spec payload', e);
+      takeBack();
+      form._preset = null;
+      var said = [];
+      var values = {};
+      if (opt && opt.value) {
+        form._preset = JSON.parse(opt.getAttribute('data-payload') || '{}');
+        values = presetValues(form._preset);
+        var before = snapshot();
+        var list = [];
+        fields.forEach(function (f) {
+          var value = values[f.key];
+          if (!isSet(value)) return;
+          if (f.el.tagName === 'SELECT' && !f.el.querySelector('option[value="' + CSS.escape(String(value)) + '"]')) {
+            if (f.key.indexOf('netmask') !== 0) {
+              said.push('Not available here: ' + value + '.');
+              return;
+            }
+            f.el.add(new Option(String(value), String(value)));
+          }
+          list.push({ el: f.el, value: value });
+        });
+        writeAll(list);
+        undo = { before: before, after: snapshot() };
+        var more = (form._preset.nics || []).length - 1;
+        if (more > 0) said.push('Also adds ' + more + ' more network card' + (more > 1 ? 's' : '') + '.');
+        if (presetHasDisks(form)) {
+          said.push(form.querySelector('#disks-wizard-panel')
+            ? 'Also sets the disks of a Windows Server, unless you plan them yourself.'
+            : 'Also sets the disks.');
+        }
       }
-    });
+      lock(values);
+      if (note) note.textContent = said.concat(said.length && !locks ? [] : [note.dataset.usual]).join(' ');
+    }
+
+    sel.addEventListener('change', apply);
+    apply();
+  }
+
+  function presetHasDisks(form) {
+    var preset = form._preset || {};
+    return !!(preset.disks && preset.disks.length && preset.manage_disks !== false);
+  }
+
+  /** Tell the server which preset the form shows. What is sent, also empty, then wins over it. */
+  function addPreset(form, data) {
+    var sel = form.querySelector('#apply_spec');
+    if (!sel || !sel.value) return;
+    data.spec_id = parseInt(sel.value, 10);
+    data.spec_applied = true;
+  }
+
+  /** Network cards after the first: those added in the form, or else those of the preset. */
+  function extraNicsOrPreset(form, typed) {
+    return typed.length ? typed : ((form._preset || {}).nics || []).slice(1);
   }
 
   function wireManageDisks(form) {
@@ -1038,6 +1144,10 @@
       profileNet.value = profileJoin.value;
     }
     var data = Object.fromEntries(new FormData(form).entries());
+    // Fields an enforced preset locked. FormData leaves them out.
+    Array.prototype.forEach.call(form.elements, function (el) {
+      if (el.name && el.disabled && el.type !== 'checkbox' && !(el.name in data)) data[el.name] = el.value;
+    });
     var joinDomain = !!(form.querySelector('#join_domain_checkbox') || {}).checked;
     var useProfileCreds = !!(form.querySelector('#use_domain_profile_credentials') || {}).checked;
     data.join_domain = joinDomain;
@@ -1078,13 +1188,10 @@
       data.ram = Math.round(ramGb * 1024);
     }
 
-    var applySpec = form.querySelector('#apply_spec');
-    if (applySpec && applySpec.value) {
-      data.spec_id = parseInt(applySpec.value, 10);
-    }
+    addPreset(form, data);
 
-    var extra = collectExtraNics(form);
-    if (extra.length) {
+    var extra = extraNicsOrPreset(form, collectExtraNics(form));
+    if (extra.length || ((form._preset || {}).nics || []).length) {
       var primary = {
         bridge: data.bridge,
         vlan: data.vlan,
@@ -1113,6 +1220,10 @@
     if (manageDisks) {
       var disks = collectDiskPlanFromPlanner(form);
       data.disks = disks && disks.length ? disks : [{ role: 'os' }];
+    } else if (presetHasDisks(form) && !disksDisabled) {
+      // Not sent, so the server takes the disks of the preset.
+      delete data.manage_disks;
+      delete data.disks;
     } else {
       data.disks = [];
     }
@@ -1304,7 +1415,12 @@
     // In bulk mode the per-row list owns hostnames/IPs — keep domain_profile.
     shared.hostname = '';
     shared.ip_address = '';
-    shared.vlan = '';
+    // Left out, so a row without a VLAN gets the one of the preset.
+    delete shared.vlan;
+    if ((shared.nics || []).length > 1) {
+      throw new Error('This preset has more than one network card. Bulk desktops have one.');
+    }
+    shared.nics = [];
     shared.dns_servers = bulkDns.trim();
     if (mode === 'dhcp') {
       shared.network_mode = 'dhcp';
@@ -1335,14 +1451,20 @@
     };
   }
 
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
+  }
+
   function fillReview(form, target) {
     if (!target) return;
     var htmlRows = [];
     function add(label, value) {
-      htmlRows.push('<dt>' + label + '</dt><dd>' + (value || '—') + '</dd>');
+      htmlRows.push('<dt>' + escapeHtml(label) + '</dt><dd>' + escapeHtml(value || '—') + '</dd>');
     }
     var provisionMode = form.querySelector('#provision_mode');
     var isBulk = provisionMode && provisionMode.value === 'bulk';
+    var preset = form.querySelector('#apply_spec');
+    if (preset && preset.value) add('VM preset', preset.options[preset.selectedIndex].text);
     var hostname = form.querySelector('#hostname');
     if (!isBulk && hostname) add('Hostname', hostname.value);
     if (isBulk) {
@@ -1543,7 +1665,9 @@
     wireExtraNics: wireExtraNics,
     collectExtraNics: collectExtraNics,
     wireApplySpec: wireApplySpec,
-    applySpecPayload: applySpecPayload,
+    addPreset: addPreset,
+    presetHasDisks: presetHasDisks,
+    extraNicsOrPreset: extraNicsOrPreset,
     collectSysprepPayload: collectSysprepPayload,
     collectBulkPayload: collectBulkPayload,
     parseBulkRows: parseBulkRows,

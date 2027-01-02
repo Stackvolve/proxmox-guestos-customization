@@ -20,7 +20,7 @@
                 <span class="app-version" title="Application version{% if app_build_time %} · image built {{ app_build_time }}{% endif %}">v{{ app_version }}{% if app_edition == 'enterprise' %} · Enterprise{% endif %}{% if app_build_time %} · {{ app_build_time }}{% endif %}</span>
                 {% if current_user.is_authenticated %}
                 {% if can('task.view') %}<a class="btn btn-sm btn-link text-decoration-none" href="{{ url_for('jobs_page') }}">Jobs</a>{% endif %}
-                {% if can('spec.view') %}<a class="btn btn-sm btn-link text-decoration-none" href="{{ url_for('specs_page') }}">Specs</a>{% endif %}
+                {% if can('spec.view') %}<a class="btn btn-sm btn-link text-decoration-none" href="{{ url_for('specs_page') }}">VM presets</a>{% endif %}
                 {% for item in nav_items() %}
                 <a class="btn btn-sm btn-link text-decoration-none" href="{{ url_for(item.endpoint) }}">{{ item.label }}</a>
                 {% endfor %}

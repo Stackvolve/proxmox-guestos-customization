@@ -1033,3 +1033,39 @@ def test_live_windows_preview_confirm_and_retry(live):
     assert 'administrator_password' not in data  # stashed, not on the broker
     job = run_tool(ctx, 'guestos_get_job', {'task_id': task_id})
     assert job['status'] == 'PENDING' and job['request_id'] == request_id
+
+
+# --- presets for Linux --------------------------------------------------------------------
+
+_LINUX_SPEC = {'id': 9, 'name': 'web', 'os_family': 'linux',
+               'payload': {'os_family': 'linux', 'cores': 2, 'ram': 2048, 'sshkeys': 'ssh-ed25519 AAA'}}
+
+
+def _linux_preset_routes(features=('preset',)):
+    return _base_routes({
+        ('GET', '/api/specs'): (200, {'specs': SPECS['specs'] + [_LINUX_SPEC]}),
+        ('GET', '/api/version'): (200, {'change_contract': {'version': 1, 'features': list(features)}}),
+    })
+
+
+def test_linux_starts_from_a_preset():
+    ctx, transport, _ = _ctx(_linux_preset_routes())
+    args = {'template_vmid': 102, 'hostname': 'web01', 'spec_name': 'web'}
+    preview = run_tool(ctx, 'guestos_start_linux', dict(args))
+    assert preview['settings']['cores'] == 2 and preview['spec']['name'] == 'web'
+    assert preview['warnings'] == []
+    run_tool(ctx, 'guestos_start_linux', dict(args, confirmed=True, request_id=preview['request_id']))
+    assert transport.posts()[0]['body']['spec_name'] == 'web'
+
+
+def test_linux_preset_needs_a_server_that_knows_it_and_the_right_kind():
+    args = {'template_vmid': 102, 'hostname': 'web01', 'cores': 2, 'ram': 2048}
+    ctx, transport, _ = _ctx(_linux_preset_routes(features=()))
+    with pytest.raises(ToolError, match='no presets for Linux'):
+        run_tool(ctx, 'guestos_start_linux', dict(args, spec_id=9))
+    ctx, transport, _ = _ctx(_linux_preset_routes())
+    with pytest.raises(ToolError, match='is for windows'):
+        run_tool(ctx, 'guestos_start_linux', dict(args, spec_id=7))
+    with pytest.raises(ToolError, match='is for linux'):
+        run_tool(ctx, 'guestos_start_windows', {'template_vmid': 100, 'hostname': 'PC', 'spec_id': 9})
+    assert transport.posts() == []

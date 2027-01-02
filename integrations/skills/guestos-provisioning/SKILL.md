@@ -51,16 +51,16 @@ verifies the result through the QEMU guest agent. You drive it with the
     hint and gets desktop caps; mention that if the user expects a Server.
   - Several matches? Ask the user which one; do not guess between, say, two
     Server versions.
-- `guestos_list_presets`: saved **specs**, **domain profiles** and **admin
+- `guestos_list_presets`: saved **VM presets** (Windows and Linux), **domain profiles** and **admin
   secret names**.
 
 ### 2. Build the request (prefer presets)
 
 Order of preference:
 
-1. A **spec** that matches the request (`spec_id` or `spec_name`). Specs carry
+1. A **VM preset** that matches the request (`spec_id` or `spec_name`). Presets carry
    cores, RAM, network mode, timezone, domain profile and often `admin_secret`.
-   Arguments you pass override the spec, so pass only what the user asked to
+   Arguments you pass override the preset, so pass only what the user asked to
    change (usually just `hostname`, maybe `ip_address`).
 2. A **domain profile** for anything AD-related. It fills DNS, VLAN and the
    target OU. Set `join_domain: true` only when the user wants the VM joined.
@@ -81,7 +81,7 @@ invent sizes or IP addresses; you may suggest values, but the user decides.
   network (DHCP or IP/gateway/DNS, VLAN), domain and OU if joining, where the
   admin password comes from (secret name, never a value), and every entry in
   `warnings` (quota, storage, caps, running jobs). `settings` holds the values
-  after the spec was applied. `server_check: passed` means GuestOS ran its own
+  after the preset was applied. `server_check: passed` means GuestOS ran its own
   checks; if it is `failed` or `not available`, say so.
 - After an explicit yes, call the same tool with the same arguments plus
   `confirmed: true` and `request_id` from the preview.
@@ -115,9 +115,9 @@ version:
 
 | Signal | Meaning | Tell the user |
 |---|---|---|
-| HTTP 400 at start | Validation: hostname, IP, caps, OU, unknown profile/spec/secret | Fix the named field; start again with a new preview |
+| HTTP 400 at start | Validation: hostname, IP, caps, OU, unknown profile/preset/secret, or a value the preset decides | Fix the named field; start again with a new preview |
 | HTTP 503 `Could not read VM … from Proxmox` | GuestOS could not reach Proxmox; the template was not checked and nothing was started | Wait a minute, repeat the same call with the same `request_id` |
-| `Missing settings` at preview | Cores, RAM or network not given and no spec sets them | Ask for the values; do not choose them |
+| `Missing settings` at preview | Cores, RAM or network not given and no preset sets them | Ask for the values; do not choose them |
 | `not the ones previewed` | The confirmed call differs from the approved plan | Show a new preview and ask again |
 | Limit / quota / inflight / storage message | Server-side cap | Report it; no in-app override (Proxmox admin decides) |
 | `domain_cred_probe` | Join account could not reach/bind a DC from the clone's VLAN | Check VLAN/DHCP/DNS and the profile account; do not re-run Sysprep on that clone |

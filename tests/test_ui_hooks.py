@@ -138,10 +138,10 @@ def test_failed_addon_leaves_no_ui_behind(addon, tmp_path):
 def test_core_links_follow_permissions(client, monkeypatch):
     _login(client)
     html = client.get('/jobs').data
-    assert b'>Jobs</a>' in html and b'>Specs</a>' in html
+    assert b'>Jobs</a>' in html and b'>VM presets</a>' in html
     monkeypatch.setattr(registry, '_authorizer', lambda p, perm: perm == 'task.view')
     html = client.get('/jobs').data
-    assert b'>Jobs</a>' in html and b'>Specs</a>' not in html
+    assert b'>Jobs</a>' in html and b'>VM presets</a>' not in html
 
 
 @pytest.mark.parametrize('provider, mentions_odj', [(True, True), (False, False)])

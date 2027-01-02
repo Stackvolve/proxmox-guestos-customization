@@ -483,7 +483,7 @@ Services: **Caddy** (`:443`), **web** (loopback `:5001`), **worker** (clone
 queue), **verify-worker** (verify queue), **Redis**. SQLite persists in the
 `app-instance` volume.
 
-Optional after first login: create **Customization Specs** (UI **Specs** or
+Optional after first login: create **VM presets** (UI **VM presets** or
 `/api/specs`) for reusable non-secret defaults; apply via `spec_id` on single
 or bulk start. See [BULK_PROVISIONING.md](BULK_PROVISIONING.md) and
 [openapi.yaml](openapi.yaml).

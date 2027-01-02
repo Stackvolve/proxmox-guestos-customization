@@ -1,0 +1,14 @@
+{# The preset list of the Windows and Linux forms. forms.js: wireApplySpec. #}
+{% if specs or preset_required %}
+<div class="mb-3" id="spec_apply_group">
+    <label for="apply_spec" class="form-label">VM preset{% if not preset_required %} (optional){% endif %}</label>
+    <select id="apply_spec" class="form-select"{% if preset_required %} data-required="true" data-locks="true"{% endif %}>
+        <option value="">{{ 'Choose a preset' if preset_required else 'None' }}</option>
+        {% for s in specs %}
+        <option value="{{ s.id }}" data-payload="{{ s.payload() | tojson | forceescape }}">{{ s.name }}</option>
+        {% endfor %}
+    </select>
+    <div class="form-text" id="apply_spec_note" data-usual="{% if preset_required %}{% if specs %}Your role builds from approved presets. What a preset sets cannot be changed here.{% else %}Your role builds from approved presets only, and none is approved yet. Ask an administrator.{% endif %}{% else %}Fills in the fields below. You can still change them. Passwords are never in a preset.{% endif %}"></div>
+    <div class="invalid-feedback"></div>
+</div>
+{% endif %}

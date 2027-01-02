@@ -6,7 +6,7 @@ OpenClaw and other MCP or Agent Skills clients) can provision VMs through it:
 | Piece | Path | What it does |
 |---|---|---|
 | MCP server | [`integrations/mcp/`](../integrations/mcp/) | Python, standard library only, stdio. Wraps the REST API as `guestos_*` tools. |
-| Agent Skill | [`integrations/skills/guestos-provisioning/`](../integrations/skills/guestos-provisioning/) | `SKILL.md` teaching the workflow: pick a template, prefer specs and domain profiles, confirm, wait, report, explain failures. |
+| Agent Skill | [`integrations/skills/guestos-provisioning/`](../integrations/skills/guestos-provisioning/) | `SKILL.md` teaching the workflow: pick a template, prefer VM presets and domain profiles, confirm, wait, report, explain failures. |
 
 The agent talks to GuestOS only through the machine API with a bearer token,
 like PDM does. It never sees a Windows, domain or cloud-init password.
@@ -26,7 +26,7 @@ like PDM does. It never sees a Windows, domain or cloud-init password.
   confirmed call must carry that `request_id`. This holds even in clients that
   auto-approve tool calls.
 - **Only the previewed plan can start.** The `request_id` ends in a fingerprint
-  of the plan, including the spec's values. A confirmed call with any other
+  of the plan, including the preset's values. A confirmed call with any other
   setting is refused before it reaches GuestOS. This stops an agent from
   changing a plan by accident; it is not a signature and does not prove that a
   person said yes.
@@ -57,7 +57,7 @@ like PDM does. It never sees a Windows, domain or cloud-init password.
 ### The password gap, and the server change that closes it
 
 Up to 2.8.9, `POST /start_sysprep_workflow` took the local Administrator
-password in the request (`administrator_password`). Specs and domain profiles
+password in the request (`administrator_password`). VM presets and domain profiles
 never stored it, so an API client had to hold and send it. Worse, the server did
 not check that it was present: a request without it rendered an **empty**
 Administrator password into the answer file.
@@ -69,7 +69,7 @@ server:
   `{"lab-default": "…", "prod-servers": "…"}`.
 - Windows starts (single and bulk `shared`) accept `admin_secret: "<name>"`. If
   `administrator_password` is blank, the server fills it from that secret. A
-  Customization Spec can carry `admin_secret` too, so "use spec X" is enough.
+  VM preset can carry `admin_secret` too, so "use preset X" is enough.
 - An explicit `administrator_password` still wins, so the browser wizard and
   PDM keep working unchanged.
 - A Windows start with **neither** a password nor a secret is now refused with
@@ -103,10 +103,10 @@ Other server additions used by the agent:
    ```
 
    Add it to `.env` and recreate the containers.
-3. Optional but recommended: create a Customization Spec per common build
+3. Optional but recommended: create a VM preset per common build, Windows or Linux
    (cores, RAM, network mode, timezone, domain profile, `admin_secret`). The
-   agent will prefer specs over individual fields. Disk layouts, multiple NICs
-   and IPv6 are available to the agent only through a spec.
+   agent will prefer presets over individual fields. Disk layouts, multiple NICs
+   and IPv6 are available to the agent only through a preset made with the API.
 
 ## Client setup
 
@@ -223,13 +223,13 @@ timeouts; the agent calls it again.
 
 The unit tests mock HTTP and never clone. To try it against a lab:
 
-1. Configure a token, `LOCAL_ADMIN_SECRETS_JSON` and (optionally) a spec on a
+1. Configure a token, `LOCAL_ADMIN_SECRETS_JSON` and (optionally) a VM preset on a
    lab GuestOS.
 2. Start with `GUESTOS_MCP_READ_ONLY=true` and ask the agent to list templates,
    presets, limits and recent jobs.
 3. Switch read-only off and ask for one Linux VM on DHCP. Check that the agent
    shows the preview and waits for your yes, then reports hostname, VMID and IP.
-4. Ask for one Windows VM from a spec with a domain profile. Check the report
+4. Ask for one Windows VM from a preset with a domain profile. Check the report
    includes the domain, join method and secure channel.
 5. Repeat the confirmed call with the same `request_id` (or ask the agent to
    retry): the answer must be `idempotent_replay: true` and no second VM.

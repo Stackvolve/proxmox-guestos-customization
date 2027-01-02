@@ -234,13 +234,13 @@ paths:
             advisory so clients can allow proceed-with-warning.
   /api/specs:
     get:
-      summary: List Customization Specs (non-secret presets)
+      summary: List VM presets (no secrets)
       security:
         - bearerAuth: []
         - apiToken: []
       responses:
         '200':
-          description: Spec list
+          description: The presets. `allowed` and `preset_required` say what the caller may build from.
           content:
             application/json:
               schema:
@@ -250,8 +250,11 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/CustomizationSpec'
+                  preset_required:
+                    type: boolean
+                    description: The caller may build from allowed presets only.
     post:
-      summary: Create a Customization Spec
+      summary: Create a VM preset
       security:
         - bearerAuth: []
         - apiToken: []
@@ -278,13 +281,13 @@ paths:
         schema:
           type: integer
     get:
-      summary: Get one Customization Spec
+      summary: Get one VM preset
       security:
         - bearerAuth: []
         - apiToken: []
       responses:
         '200':
-          description: Spec payload
+          description: The preset
           content:
             application/json:
               schema:
@@ -292,7 +295,7 @@ paths:
         '404':
           description: Not found
     put:
-      summary: Update a Customization Spec
+      summary: Update a VM preset
       security:
         - bearerAuth: []
         - apiToken: []
@@ -310,7 +313,7 @@ paths:
         '404':
           description: Not found
     delete:
-      summary: Delete a Customization Spec
+      summary: Delete a VM preset
       security:
         - bearerAuth: []
         - apiToken: []
@@ -1076,7 +1079,7 @@ components:
         spec_id:
           type: integer
           description: >
-            Apply a saved Customization Spec (non-secret fields). A spec may name
+            Apply a saved VM preset (no secrets). A preset may name
             an admin_secret; otherwise send administrator_password or admin_secret.
         spec_name:
           type: string

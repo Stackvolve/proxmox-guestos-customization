@@ -1,162 +1,160 @@
 {% extends "base.html" %}
-{% block title %}{% if spec %}Edit Spec{% else %}New Spec{% endif %}{% endblock %}
+{% set windows = family == 'windows' %}
+{% block title %}{{ 'Edit' if spec else 'New' }} {{ label }} preset{% endblock %}
+{% macro field(id, text, type='text', hint='', placeholder='', col='col-md-4', attrs='') %}
+<div class="{{ col }} mb-3">
+  <label class="form-label" for="{{ id }}">{{ text }}</label>
+  <input class="form-control" type="{{ type }}" id="{{ id }}" name="{{ id }}" placeholder="{{ placeholder }}"
+         value="{{ p.get(id) if p.get(id) is not none else '' }}" {{ attrs|safe }}>
+  {% if hint %}<div class="form-text">{{ hint }}</div>{% endif %}
+</div>
+{% endmacro %}
+{% macro check(id, text) %}
+<div class="form-check mb-2">
+  <input class="form-check-input" type="checkbox" id="{{ id }}" name="{{ id }}" {% if p.get(id) %}checked{% endif %}>
+  <label class="form-check-label" for="{{ id }}">{{ text }}</label>
+</div>
+{% endmacro %}
+{% macro choose(id, text, options, col='col-md-4') %}
+<div class="{{ col }} mb-3">
+  <label class="form-label" for="{{ id }}">{{ text }}</label>
+  <select class="form-select" id="{{ id }}" name="{{ id }}">
+    <option value="">Not set</option>
+    {% for option in options %}
+    {% set value, shown = (option, option) if option is string else option %}
+    <option value="{{ value }}" {% if p.get(id) == value %}selected{% endif %}>{{ shown }}</option>
+    {% endfor %}
+  </select>
+</div>
+{% endmacro %}
 {% block content %}
-<h1>{% if spec %}Edit specification{% else %}New specification{% endif %}</h1>
-<p class="page-lead">Non-secret defaults only. Admin password is entered when the operator deploys.</p>
-<form method="post" novalidate>
+<h1>{{ 'Edit' if spec else 'New' }} {{ label }} preset</h1>
+<p class="page-lead">
+  Everything except the name is optional. What you leave empty is asked when somebody creates a VM,
+  and so are passwords and the address of the VM.
+</p>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+{% if kept %}
+<div class="alert alert-info">This preset also sets {{ kept|join(', ') }}. That came through the API and stays as it is.</div>
+{% endif %}
+{% if p.get('ip_address') or p.get('ipv6_address') %}
+<div class="alert alert-warning">
+  This preset holds the fixed address {{ p.get('ip_address') or p.get('ipv6_address') }}. Two VMs made from it would
+  get the same one, so saving removes it. Enter the address when you create the VM.
+</div>
+{% endif %}
+<form method="post" action="{{ url_for('specs_edit', spec_id=spec.id) if spec else url_for('specs_new', type=family) }}" novalidate>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  {% set p = spec.payload() if spec else {} %}
   <div class="mb-3">
     <label class="form-label" for="name">Name</label>
-    <input class="form-control" id="name" name="name" required maxlength="128"
-           value="{{ spec.name if spec else '' }}">
+    <input class="form-control" id="name" name="name" required maxlength="128" value="{{ name }}"
+           placeholder="{{ 'Office desktop' if windows else 'Small web server' }}">
   </div>
   <div class="mb-3">
     <label class="form-label" for="description">Description</label>
-    <input class="form-control" id="description" name="description" maxlength="512"
-           value="{{ spec.description if spec else '' }}">
+    <input class="form-control" id="description" name="description" maxlength="512" value="{{ description }}">
   </div>
+
+  <h2 class="h5 mt-4">Size</h2>
   <div class="row">
-    <div class="col-md-6 mb-3">
-      <label class="form-label" for="timezone">Time zone</label>
-      <select class="form-select" id="timezone" name="timezone">
-        {% for tz in timezones %}
-        <option value="{{ tz }}" {% if (p.get('timezone') or default_timezone) == tz %}selected{% endif %}>{{ tz }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="col-md-6 mb-3">
-      <label class="form-label" for="locale">Locale</label>
-      <select class="form-select" id="locale" name="locale">
-        {% for loc in locales %}
-        <option value="{{ loc }}" {% if (p.get('locale') or default_locale) == loc %}selected{% endif %}>{{ loc }}</option>
-        {% endfor %}
-      </select>
-    </div>
+    {{ field('cores', 'CPU cores', 'number', attrs='min="1"') }}
+    {{ field('ram_gb', 'Memory (GB)', 'number', attrs='min="0.5" step="0.5"') }}
+    {% if not windows %}{{ field('os_disk_gb', 'System disk (GB)', 'number', 'Empty keeps the size of the template.', attrs='min="1"') }}{% endif %}
   </div>
+
+  {% if windows %}
+  <h2 class="h5 mt-4">Region</h2>
   <div class="row">
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="cores">CPU cores (optional)</label>
-      <input class="form-control" type="number" id="cores" name="cores" min="1"
-             value="{{ p.get('cores') or '' }}">
-    </div>
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="ram_gb">RAM GB (optional)</label>
-      <input class="form-control" type="number" id="ram_gb" name="ram_gb" min="1" max="64" step="1"
-             value="{% if p.get('ram') %}{{ (p.get('ram') / 1024)|int }}{% endif %}">
-      <div class="form-text">Stored as MB for Proxmox (GB × 1024).</div>
-    </div>
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="workgroup">Workgroup</label>
-      <input class="form-control" id="workgroup" name="workgroup" maxlength="15"
-             value="{{ p.get('workgroup') or default_workgroup }}">
-      <div class="form-text">Used when not joining a domain.</div>
-    </div>
+    {{ choose('timezone', 'Time zone', timezones, 'col-md-6') }}
+    {{ choose('locale', 'Locale', locales, 'col-md-6') }}
   </div>
-  <h2 class="h5 mt-3">Network defaults</h2>
-  <div class="row">
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="bridge">Bridge</label>
-      <input class="form-control" id="bridge" name="bridge" value="{{ p.get('bridge') or '' }}">
-    </div>
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="vlan">VLAN</label>
-      <input class="form-control" type="number" id="vlan" name="vlan" min="1" max="4094"
-             value="{{ p.get('vlan') or '' }}">
-    </div>
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="network_mode">Network mode</label>
-      <select class="form-select" id="network_mode" name="network_mode">
-        <option value="static" {% if (p.get('network_mode') or 'static') == 'static' %}selected{% endif %}>Static</option>
-        <option value="dhcp" {% if p.get('network_mode') == 'dhcp' %}selected{% endif %}>DHCP</option>
-      </select>
-    </div>
-  </div>
-  <div class="row">
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="ip_address">IPv4 address</label>
-      <input class="form-control" id="ip_address" name="ip_address" value="{{ p.get('ip_address') or '' }}">
-    </div>
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="netmask_cidr">Prefix</label>
-      <input class="form-control" id="netmask_cidr" name="netmask_cidr" value="{{ p.get('netmask_cidr') or '24' }}">
-    </div>
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="gateway">Gateway (optional)</label>
-      <input class="form-control" id="gateway" name="gateway" value="{{ p.get('gateway') or '' }}" placeholder="omit on secondary NICs">
-    </div>
-  </div>
+  {% else %}
+  <h2 class="h5 mt-4">Sign-in</h2>
+  <div class="row">{{ field('ciuser', 'User name', placeholder='ubuntu', col='col-md-6') }}</div>
   <div class="mb-3">
-    <label class="form-label" for="dns_servers">DNS servers</label>
-    <input class="form-control" id="dns_servers" name="dns_servers" value="{{ p.get('dns_servers') or '' }}">
+    <label class="form-label" for="sshkeys">SSH public keys</label>
+    <textarea class="form-control" id="sshkeys" name="sshkeys" rows="3" placeholder="ssh-ed25519 AAAA… name">{{ p.get('sshkeys') or '' }}</textarea>
+    <div class="form-text">One per line. The people with these keys can sign in to every VM made from this preset.</div>
   </div>
+  {% endif %}
+
+  {% if windows %}
+  <h2 class="h5 mt-4">Domain</h2>
+  {{ check('join_domain', 'Join a domain') }}
   {% if profiles_enabled %}
-  <div class="mb-3">
-    <label class="form-label" for="domain_profile">Domain profile (DNS/VLAN shortcut)</label>
-    <select class="form-select" id="domain_profile" name="domain_profile">
-      <option value="">—</option>
-      {% for name in domain_profiles.keys() %}
-      <option value="{{ name }}" {% if p.get('domain_profile') == name %}selected{% endif %}>{{ name }}</option>
-      {% endfor %}
-    </select>
-    <div class="form-text">
-      Optional. Fills blank DNS and VLAN from the profile at deploy. Does not join the domain by itself.
-    </div>
+  <div class="row">
+    {{ choose('domain_profile', 'Domain profile', domain_profiles, 'col-md-6') }}
   </div>
+  <p class="form-text">The domain profile brings the domain, its account, DNS servers, folder (OU) and VLAN.</p>
   {% elif p.get('domain_profile') %}
   <div class="alert alert-warning">
-    This spec names the domain profile <strong>{{ p.get('domain_profile') }}</strong>. Domain profiles need
+    This preset names the domain profile <strong>{{ p.get('domain_profile') }}</strong>. Domain profiles need
     GuestOS Enterprise. Saving removes the name; fill in DNS and VLAN here if the profile provided them.
   </div>
   {% endif %}
-  <div class="form-check mb-2">
-    <input class="form-check-input" type="checkbox" id="enable_ipv6" name="enable_ipv6"
-           {% if p.get('enable_ipv6') %}checked{% endif %}>
-    <label class="form-check-label" for="enable_ipv6">Enable IPv6</label>
+  <div class="row">
+    {{ field('domain_name', 'Domain', placeholder='corp.example.com', hint='Without a domain profile. The account and password are asked when the VM is created.' if profiles_enabled else 'The account and password are asked when the VM is created.', col='col-md-6') }}
+    {{ field('workgroup', 'Workgroup', hint='Used when the VM does not join a domain.', col='col-md-6', attrs='maxlength="15"') }}
   </div>
+  <div class="row">
+    {{ field('domain_ou', 'Folder (OU)', placeholder='OU=Workstations,DC=corp,DC=example,DC=com', col='col-12') }}
+  </div>
+  {% endif %}
+
+  <h2 class="h5 mt-4">Network</h2>
+  <div class="row">
+    {{ field('bridge', 'Bridge', placeholder='vmbr0') }}
+    {{ field('vlan', 'VLAN', 'number', attrs='min="1" max="4094"') }}
+    {{ choose('network_mode', 'IPv4 address', [('static', 'Fixed, asked for each VM'), ('dhcp', 'From DHCP')]) }}
+  </div>
+  <div class="row">
+    {{ field('netmask_cidr' if windows else 'netmask', 'Prefix length', 'number', placeholder='24', attrs='min="1" max="32"') }}
+    {{ field('gateway', 'Gateway', placeholder='192.168.10.1') }}
+    {{ field('dns_servers', 'DNS servers', placeholder='192.168.10.10, 192.168.10.11') }}
+  </div>
+  {% if not windows %}
+  <div class="row">{{ field('searchdomain', 'Search domain', placeholder='corp.example.com', col='col-md-6') }}</div>
+  {% endif %}
+  {{ check('enable_ipv6', 'Also use IPv6') }}
   <div class="row" id="ipv6-fields">
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="ipv6_address">IPv6 address</label>
-      <input class="form-control" id="ipv6_address" name="ipv6_address" value="{{ p.get('ipv6_address') or '' }}">
-    </div>
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="ipv6_prefix">IPv6 prefix</label>
-      <input class="form-control" type="number" id="ipv6_prefix" name="ipv6_prefix" min="1" max="128"
-             value="{{ p.get('ipv6_prefix') or '64' }}">
-    </div>
-    <div class="col-md-4 mb-3">
-      <label class="form-label" for="ipv6_gateway">IPv6 gateway</label>
-      <input class="form-control" id="ipv6_gateway" name="ipv6_gateway" value="{{ p.get('ipv6_gateway') or '' }}">
-    </div>
+    {% if not windows %}{{ choose('ipv6_mode', 'IPv6 address', [('static', 'Fixed, asked for each VM'), ('dhcp', 'From DHCPv6')]) }}{% endif %}
+    {{ field('ipv6_prefix', 'IPv6 prefix length', 'number', placeholder='64', attrs='min="1" max="128"') }}
+    {{ field('ipv6_gateway', 'IPv6 gateway', placeholder='2001:db8::1') }}
   </div>
-  <h2 class="h5 mt-3">Domain</h2>
-  <div class="form-check mb-2">
-    <input class="form-check-input" type="checkbox" id="join_domain" name="join_domain"
-           {% if p.get('join_domain') %}checked{% endif %}>
-    <label class="form-check-label" for="join_domain">Join domain ({{ 'credentials from the profile above at deploy' if profiles_enabled else 'enter the account and password at deploy' }})</label>
-  </div>
-  <div class="mb-3">
-    <label class="form-label" for="domain_ou">Target OU</label>
-    <input class="form-control" id="domain_ou" name="domain_ou"
-           value="{{ p.get('domain_ou') or '' }}"
-           placeholder="OU=Workstations,DC=corp,DC=example,DC=com">
-    <div class="form-text">
-      Real <code>OU=…</code> DN. Do not use <code>CN=Computers</code>
-      (Windows 11 24H2/25H2 NetJoin <code>0x2</code>). Blank is only valid
-      when <code>redircmp</code> already redirects the default computer location.
-    </div>
-  </div>
-  <div class="d-flex gap-2">
+  {% if not windows %}
+  {{ check('detach_cloudinit_after_ready', 'Remove the Cloud-Init drive when the VM is ready') }}
+  {% endif %}
+
+  <div class="d-flex gap-2 mt-4">
     <button type="submit" class="btn btn-primary">Save</button>
     <a class="btn btn-outline-secondary" href="{{ url_for('specs_page') }}">Cancel</a>
   </div>
 </form>
 <script>
 (function () {
-  var cb = document.getElementById('enable_ipv6');
-  var box = document.getElementById('ipv6-fields');
-  function sync() { if (box) box.hidden = !(cb && cb.checked); }
-  if (cb) { cb.addEventListener('change', sync); sync(); }
+  function id(name) { return document.getElementById(name); }
+  function syncIpv6() { id('ipv6-fields').hidden = !id('enable_ipv6').checked; }
+  id('enable_ipv6').addEventListener('change', syncIpv6);
+  syncIpv6();
+
+  // What the chosen domain profile brings, shown in the fields it would fill.
+  var profiles = {{ domain_profiles | tojson }};
+  var select = id('domain_profile');
+  if (!select) return;
+  var fields = { dns_servers: 'dns_servers', vlan: 'vlan', domain_ou: 'domain_ou', domain_name: 'domain_name' };
+  var usual = {};
+  Object.keys(fields).forEach(function (name) { usual[name] = id(name).placeholder; });
+  function syncProfile() {
+    var profile = profiles[select.value];
+    Object.keys(fields).forEach(function (name) {
+      var value = profile && profile[name];
+      id(name).placeholder = value ? 'From the profile: ' + value : usual[name];
+    });
+    id('domain_name').disabled = !!profile;
+    if (profile) id('domain_name').value = '';
+  }
+  select.addEventListener('change', syncProfile);
+  syncProfile();
 })();
 </script>
 {% endblock %}

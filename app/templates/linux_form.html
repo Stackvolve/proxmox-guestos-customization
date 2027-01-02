@@ -14,6 +14,7 @@
     <input type="hidden" name="remote_id" id="remote_id" value="{{ remote_id }}">
     {% endif %}
 
+    {% include '_preset_picker.html' %}
     <div class="mb-3">
         <label for="hostname" class="form-label">Hostname</label>
         <input type="text" name="hostname" id="hostname" class="form-control" maxlength="63" required>
@@ -180,6 +181,7 @@
     if (ipv6ModeEl) ipv6ModeEl.addEventListener('change', toggleIpv6Static);
     toggleStatic();
     toggleIpv6Static();
+    GuestOSForms.wireApplySpec(form);
 
     // Cap at 4 NICs total (primary + extras).
     const addBtn = document.getElementById('add_nic_btn');
@@ -226,7 +228,12 @@
         ev.preventDefault();
         if (form.getAttribute('aria-busy') === 'true') return;
         alertEl.hidden = true;
-        const ramGb = parseInt(document.getElementById('ram_gb').value, 10) || 4;
+        const ramGb = parseFloat(document.getElementById('ram_gb').value) || 4;
+        const presetSel = document.getElementById('apply_spec');
+        if (presetSel && presetSel.dataset.locks && !presetSel.value) {
+            showError('Choose a VM preset.');
+            return;
+        }
         const enableIpv6 = document.getElementById('enable_ipv6').checked;
         const primary = {
             bridge: document.getElementById('bridge').value,
@@ -249,13 +256,13 @@
             }
         }
 
-        const mappedExtras = GuestOSForms.collectExtraNics(form).map(mapExtraNic);
+        const mappedExtras = GuestOSForms.extraNicsOrPreset(form, GuestOSForms.collectExtraNics(form)).map(mapExtraNic);
 
         const body = {
             template_vmid: {{ template_vmid | int }},
             hostname: document.getElementById('hostname').value.trim(),
             cores: parseInt(document.getElementById('cores').value, 10),
-            ram: ramGb * 1024,
+            ram: Math.round(ramGb * 1024),
             bridge: primary.bridge,
             network_mode: primary.network_mode,
             nics: [primary].concat(mappedExtras).slice(0, MAX_NICS),
@@ -264,10 +271,15 @@
             ciuser: document.getElementById('ciuser').value.trim() || null,
             cipassword: document.getElementById('cipassword').value || null,
             sshkeys: document.getElementById('sshkeys').value.trim() || null,
-            manage_disks: false,
+            vlan: '',
+            gateway: '',
+            enable_ipv6: false,
+            os_disk_gb: '',
             os_family: 'linux',
             detach_cloudinit_after_ready: document.getElementById('detach_cloudinit_after_ready').checked,
         };
+        if (!GuestOSForms.presetHasDisks(form)) body.manage_disks = false;
+        GuestOSForms.addPreset(form, body);
         // Mirror primary onto top-level for verify/ledger (API also does this).
         if (primary.vlan) body.vlan = primary.vlan;
         if (primary.network_mode === 'static') {

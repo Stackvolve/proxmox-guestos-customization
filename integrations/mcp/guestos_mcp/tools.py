@@ -175,7 +175,7 @@ CONFIRMED = _b(
 )
 
 _NETWORK = {
-    'network_mode': _s('dhcp or static. Windows needs it from here or from a spec; ask the user '
+    'network_mode': _s('dhcp or static. Windows needs it from here or from a preset; ask the user '
                        'when it is not known. static also needs ip_address and a prefix length.',
                        enum=['dhcp', 'static']),
     'ip_address': _s('IPv4 address for static mode.'),
@@ -185,15 +185,19 @@ _NETWORK = {
     'vlan': _i('VLAN tag. A domain profile fills this when blank.', minimum=1, maximum=4094),
 }
 
+_PRESET = {
+    'spec_id': _i('Id of a VM preset for this operating system (from guestos_list_presets). Its '
+                  'values fill blanks; explicit arguments win.', minimum=1),
+    'spec_name': _s('Name of the VM preset, instead of spec_id.'),
+}
+
 _WINDOWS_PROPS: Dict[str, Any] = {
     'template_vmid': _i('Windows template VMID from guestos_list_templates.', minimum=1),
     'hostname': _s('Computer name (NetBIOS: max 15 characters).', minLength=1, maxLength=63),
-    'spec_id': _i('Customization Spec id (from guestos_list_presets). Spec values fill blanks; '
-                  'explicit arguments win.', minimum=1),
-    'spec_name': _s('Customization Spec name, instead of spec_id.'),
-    'cores': _i('vCPU cores (family caps apply). Required here or in the spec; ask the user, '
+    **_PRESET,
+    'cores': _i('vCPU cores (family caps apply). Required here or in the preset; ask the user, '
                 'do not guess.', minimum=1),
-    'ram': _i('Memory in MiB (family caps apply). Required here or in the spec; ask the user, '
+    'ram': _i('Memory in MiB (family caps apply). Required here or in the preset; ask the user, '
               'do not guess.', minimum=512),
     **_NETWORK,
     'netmask_cidr': _i('Prefix length for static mode, e.g. 24.', minimum=1, maximum=32),
@@ -206,15 +210,16 @@ _WINDOWS_PROPS: Dict[str, Any] = {
     'domain_ou': _s('Target OU distinguished name (OU=...). Blank uses the profile OU. '
                     'CN=Computers is refused.'),
     'admin_secret': _s('Name of the server-held local Administrator password (from '
-                       'guestos_list_presets). Not needed when the spec already names one.'),
+                       'guestos_list_presets). Not needed when the preset already names one.'),
     'remote_id': REMOTE_ID,
 }
 
 _LINUX_PROPS: Dict[str, Any] = {
     'template_vmid': _i('Linux (cloud-init) template VMID from guestos_list_templates.', minimum=1),
     'hostname': _s('Hostname (RFC 1123).', minLength=1, maxLength=63),
-    'cores': _i('vCPU cores.', minimum=1),
-    'ram': _i('Memory in MiB.', minimum=512),
+    **_PRESET,
+    'cores': _i('vCPU cores. Required here or in the preset.', minimum=1),
+    'ram': _i('Memory in MiB. Required here or in the preset.', minimum=512),
     **_NETWORK,
     'netmask': _i('Prefix length for static mode, e.g. 24.', minimum=1, maximum=32),
     'searchdomain': _s('DNS search domain.'),
@@ -266,16 +271,17 @@ def _admin_secret_support(ctx: ToolContext) -> Optional[List[str]]:
     return ctx.cache['admin_secrets']
 
 
-def _find_spec(ctx: ToolContext, spec_id=None, spec_name=None) -> Optional[Dict[str, Any]]:
+def _find_spec(ctx: ToolContext, spec_id=None, spec_name=None, family='windows') -> Optional[Dict[str, Any]]:
     if spec_id is None and not spec_name:
         return None
     body = _call(ctx.client.get, '/api/specs') or {}
     for spec in body.get('specs') or []:
-        if spec_id is not None and spec.get('id') == spec_id:
+        if (spec.get('id') == spec_id) if spec_id is not None else (spec.get('name') == spec_name):
+            made_for = spec.get('os_family') or 'windows'
+            if made_for != family:
+                raise ToolError(f"The preset {spec.get('name')!r} is for {made_for}, not for {family}.")
             return spec
-        if spec_name and spec.get('name') == spec_name:
-            return spec
-    raise ToolError(f'Customization spec {spec_id if spec_id is not None else spec_name!r} not found.')
+    raise ToolError(f'VM preset {spec_id if spec_id is not None else spec_name!r} not found.')
 
 
 def _admin_password_source(ctx: ToolContext, shared: Dict[str, Any], spec) -> str:
@@ -291,7 +297,7 @@ def _admin_password_source(ctx: ToolContext, shared: Dict[str, Any], spec) -> st
     if not name:
         raise ToolError(
             'No admin_secret: pass admin_secret (one of: '
-            f'{", ".join(names) or "none configured"}) or use a spec that names one. '
+            f'{", ".join(names) or "none configured"}) or use a preset that names one. '
             'Never ask the user for the password; an operator configures it in '
             'LOCAL_ADMIN_SECRETS_JSON on the GuestOS server.'
         )
@@ -397,7 +403,7 @@ def _require_settings(body: Dict[str, Any], spec, prefix_key: str, default_mode=
     if missing:
         raise ToolError(
             f'Missing settings: {", ".join(missing)}. Nothing was started. Ask the user for them, '
-            'or use a spec that sets them. Do not choose values yourself.',
+            'or use a preset that sets them. Do not choose values yourself.',
             {'missing': missing},
         )
 
@@ -476,6 +482,14 @@ def _start(ctx: ToolContext, path: str, body: Dict[str, Any], request_id: str) -
     )
 
 
+def _features(ctx: ToolContext) -> List[str]:
+    """What the server lists in its change contract; empty for an old server."""
+    version = _maybe(ctx, '/api/version')
+    contract = version.get('change_contract') if isinstance(version, dict) else None
+    features = contract.get('features') if isinstance(contract, dict) else None
+    return list(features or [])
+
+
 def _server_check(ctx: ToolContext, path: str, body: Dict[str, Any],
                   request_id: str) -> Dict[str, Any]:
     """Run the server's dry run: every check of a real start, nothing created.
@@ -483,10 +497,7 @@ def _server_check(ctx: ToolContext, path: str, body: Dict[str, Any],
     Only sent when the server lists the feature. An older server would ignore
     the flag and start the job.
     """
-    version = _maybe(ctx, '/api/version')
-    contract = version.get('change_contract') if isinstance(version, dict) else None
-    features = contract.get('features') if isinstance(contract, dict) else None
-    if 'dry_run' not in (features or []):
+    if 'dry_run' not in _features(ctx):
         return {'result': 'not available', 'warnings': [],
                 'note': 'This GuestOS server has no dry run; some problems only show at start.'}
     try:
@@ -562,8 +573,8 @@ def list_presets(ctx: ToolContext, args: Dict[str, Any]) -> Any:
                             if isinstance(profiles, dict) else profiles),
         'admin_secrets': (secrets.get('admin_secrets', secrets)
                           if isinstance(secrets, dict) else secrets),
-        'note': 'Specs, domain profiles and admin secrets never include passwords. Prefer a '
-                'spec, then a domain profile, over typing individual fields.' + note,
+        'note': 'VM presets (specs), domain profiles and admin secrets never include passwords. Each '
+                'preset is for the os_family it names. Prefer a preset, then a domain profile, over typing individual fields.' + note,
     }
 
 
@@ -703,14 +714,22 @@ def start_windows(ctx: ToolContext, args: Dict[str, Any]) -> Any:
 def start_linux(ctx: ToolContext, args: Dict[str, Any]) -> Any:
     _require_writes(ctx)
     body = _payload(args, _LINUX_PROPS.keys())
-    _require_settings(body, None, 'netmask', default_mode='dhcp')
-    tag = _plan_tag('guestos_start_linux', body, None)
+    spec = None
+    if body.get('spec_id') is not None or body.get('spec_name'):
+        # An older server ignores the preset and would build something else.
+        if 'preset' not in _features(ctx):
+            raise ToolError('This GuestOS server has no presets for Linux VMs. Pass the settings '
+                            'one by one, or upgrade GuestOS.')
+        spec = _find_spec(ctx, body.get('spec_id'), body.get('spec_name'), 'linux')
+    _require_settings(body, spec, 'netmask', default_mode='dhcp')
+    settings = _effective(body, spec)
+    tag = _plan_tag('guestos_start_linux', body, spec)
     if not args.get('confirmed'):
         vmid = body['template_vmid']
         template = _template_info(ctx, vmid, 'linux', body.get('remote_id'))
         limits = _limits(ctx, vmid, body.get('remote_id'))
         warnings = _limit_warnings(limits, 1, check_caps=False)
-        if not body.get('sshkeys'):
+        if not settings.get('sshkeys'):
             warnings.append('No sshkeys: login relies on what the template already has '
                             '(the MCP server does not pass cloud-init passwords).')
         request_id = _preview_request_id(ctx, args, tag)
@@ -719,6 +738,8 @@ def start_linux(ctx: ToolContext, args: Dict[str, Any]) -> Any:
         return _preview('Clone and cloud-init 1 Linux VM', 'POST /start_linux_cloudinit_workflow',
                         body, request_id, {
                             'template': template,
+                            'spec': spec,
+                            'settings': settings,
                             'server_check': check,
                             'limits': limits,
                             'warnings': warnings,
@@ -837,8 +858,8 @@ TOOLS: List[Tool] = [
         }), list_templates,
     ),
     Tool(
-        'guestos_list_presets', 'List specs, domain profiles and admin secrets',
-        'Saved Customization Specs, domain profiles (no credentials) and the names of '
+        'guestos_list_presets', 'List VM presets, domain profiles and admin secrets',
+        'VM presets for Windows and Linux (specs), domain profiles (no credentials) and the names of '
         'server-held local admin passwords. Use these instead of asking the user for settings '
         'or passwords.',
         _obj({}), list_presets,
@@ -907,7 +928,7 @@ TOOLS: List[Tool] = [
         'Two steps like guestos_start_windows: preview first, then confirmed=true with the '
         'preview request_id.',
         _obj({**_LINUX_PROPS, 'request_id': REQUEST_ID, 'confirmed': CONFIRMED},
-             ['template_vmid', 'hostname', 'cores', 'ram']),
+             ['template_vmid', 'hostname']),
         start_linux, read_only=False,
     ),
     Tool(
