@@ -137,6 +137,27 @@
   id('enable_ipv6').addEventListener('change', syncIpv6);
   syncIpv6();
 
+  // A field that is not needed is hidden and switched off, so saving drops what it holds.
+  function need(name, yes) {
+    var el = id(name);
+    el.disabled = !yes;
+    el.parentNode.hidden = !yes;
+  }
+  function syncDhcp() {
+    var fixed = id('network_mode').value !== 'dhcp';
+    need('{{ 'netmask_cidr' if windows else 'netmask' }}', fixed);
+    need('gateway', fixed);
+    {% if not windows %}
+    var fixed6 = id('ipv6_mode').value !== 'dhcp';
+    need('ipv6_prefix', fixed6);
+    need('ipv6_gateway', fixed6);
+    {% endif %}
+  }
+  ['network_mode', 'ipv6_mode'].forEach(function (name) {
+    if (id(name)) id(name).addEventListener('change', syncDhcp);
+  });
+  syncDhcp();
+
   // What the chosen domain profile brings, shown in the fields it would fill.
   var profiles = {{ domain_profiles | tojson }};
   var select = id('domain_profile');
@@ -144,6 +165,8 @@
   var fields = { dns_servers: 'dns_servers', vlan: 'vlan', domain_ou: 'domain_ou', domain_name: 'domain_name' };
   var usual = {};
   Object.keys(fields).forEach(function (name) { usual[name] = id(name).placeholder; });
+  // Its own DNS servers win over those of the profile, so a preset that has both keeps showing them.
+  var ownDns = !!(select.value && id('dns_servers').value);
   function syncProfile() {
     var profile = profiles[select.value];
     Object.keys(fields).forEach(function (name) {
@@ -152,6 +175,7 @@
     });
     id('domain_name').disabled = !!profile;
     if (profile) id('domain_name').value = '';
+    need('dns_servers', ownDns || !(profile && profile.dns_servers));
   }
   select.addEventListener('change', syncProfile);
   syncProfile();
