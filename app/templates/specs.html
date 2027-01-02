@@ -1,45 +1,56 @@
 {% extends "base.html" %}
-{% block title %}Customization Specs{% endblock %}
+{% block title %}VM presets{% endblock %}
 {% block content %}
-<h1>Customization Specs</h1>
+<h1>VM presets</h1>
 <p class="page-lead">
-  Named presets for Clone + Sysprep (timezone, locale, network defaults).
-  Administrator password is <strong>never</strong> stored here — enter it at deploy time.
+  A preset holds the size, region and network of a VM, so nobody types them twice. Pick one when you
+  create a VM. It never holds a password.
+  {% if groups[0][2] or groups[1][2] %}{% else %}There are none yet.{% endif %}
 </p>
-<p class="mb-3">
-  <a class="btn btn-primary" href="{{ url_for('specs_new') }}">New specification</a>
-</p>
-{% if specs %}
+{% for label, family, rows in groups %}
+<div class="d-flex justify-content-between align-items-center mt-4 mb-2">
+  <h2 class="h5 mb-0">{{ label }}</h2>
+  {% if can('spec.edit') %}
+  <a class="btn btn-sm btn-primary" href="{{ url_for('specs_new', type=family) }}">New {{ label }} preset</a>
+  {% endif %}
+</div>
+{% if rows %}
 <div class="table-responsive">
 <table class="table table-sm align-middle">
   <thead>
-    <tr>
-      <th>Name</th>
-      <th>Description</th>
-      <th>Updated</th>
-      <th></th>
-    </tr>
+    <tr><th>Name</th><th>Sets</th><th>Changed</th>{% if can('spec.edit') %}<th></th>{% endif %}</tr>
   </thead>
   <tbody>
-    {% for s in specs %}
+    {% for s in rows %}
+    {% set extra = beyond(s.payload()) %}
     <tr>
-      <td><strong>{{ s.name }}</strong></td>
-      <td class="small text-muted">{{ s.description or '—' }}</td>
-      <td class="small text-nowrap">{{ s.updated_at or s.timestamp }}</td>
+      <td><strong>{{ s.name }}</strong>{% if s.description %}<div class="small text-muted">{{ s.description }}</div>{% endif %}</td>
+      <td class="small">{{ describe(s.payload()) or '—' }}{% if extra %}<div class="text-muted">Also: {{ extra|join(', ') }}</div>{% endif %}</td>
+      <td class="small text-nowrap">{{ when(s) }}</td>
+      {% if can('spec.edit') %}
       <td class="text-nowrap text-end">
         <a class="btn btn-sm btn-outline-primary" href="{{ url_for('specs_edit', spec_id=s.id) }}">Edit</a>
         <form method="post" action="{{ url_for('specs_delete', spec_id=s.id) }}" class="d-inline"
-              onsubmit="return confirm('Delete spec {{ s.name }}?');">
+              data-confirm="Delete the preset {{ s.name }}? VMs made from it stay.">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
         </form>
       </td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
 </div>
 {% else %}
-<p class="text-muted">No specifications yet. Create one to pre-fill the Sysprep wizard.</p>
+<p class="text-muted small">No {{ label }} presets.</p>
 {% endif %}
+{% endfor %}
+<script>
+document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+  form.addEventListener('submit', function (ev) {
+    if (!window.confirm(form.dataset.confirm)) ev.preventDefault();
+  });
+});
+</script>
 {% endblock %}

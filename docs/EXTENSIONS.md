@@ -62,7 +62,8 @@ removed or its signature changed. Adding a hook doesn't bump it.
 |---|---|---|
 | `set_edition("community" \| "enterprise")` | `community` | Shown in the page footer and in `GET /api/version` (`edition`) |
 | `set_offline_join_provider(provider)` | None: Community joins with `Add-Computer` (the Enterprise add-on provides one) | Offline domain join. `provider.enabled()` decides whether the UI plans ODJ. `provider.provision(data, hostname)` returns the base64 provisioning blob. It returns `None`, or raises `OfflineJoinUnavailable(reason)`, when it could not prepare the join. |
-| `enable_domain_profiles()` | off: Community ignores `DOMAIN_PROFILES_JSON` and refuses a request that names a profile | Named domain profiles in the forms, specs and API. They are read from `app.config['DOMAIN_PROFILES']` for every request and job, so an add-on can put its own mapping there. Since core 2.14.0. |
+| `set_preset_policy(policy)` | everybody builds freely | Which VM presets a caller may build from, and whether the request fits. `allowed(principal, family)` returns the ids, or `None` for no rule; `refusal(principal, family, preset, request)` returns the reason or `None`, and is asked for every start and every row of a batch. An error in the policy refuses the start. Since core 2.14.0-rc.5. |
+| `enable_domain_profiles()` | off: Community ignores `DOMAIN_PROFILES_JSON` and refuses a request that names a profile | Named domain profiles in the forms, VM presets and API. They are read from `app.config['DOMAIN_PROFILES']` for every request and job, so an add-on can put its own mapping there. Since core 2.14.0. |
 | `set_auth_backend(backend)` | `SinglePasswordBackend` (`app/auth.py`): one operator account, user id 1 | Sign-in for the web UI: `load_user`, `authenticate(form)`, `launch_user()` for PDM one-click launch, `must_change_password(user)`, `default_credentials_in_use()`, `change_password(...)`, `login_template` and `login_error`. See `AuthBackend` in `app/extensions.py`. |
 | `set_authorizer(fn)` | `allow_all` | `fn(principal, permission) -> bool` decides every permission check |
 | `add_template_folder(path)` | none | Folder searched for templates before the core's own. A file with a core template's name (for example `login.html`) replaces it. |
@@ -109,8 +110,8 @@ Before calling the view, the core asks the authorizer
 | `task.view` | See jobs, batches, job progress and provisioning limits |
 | `task.start` | Start clone and customization jobs (single and bulk) |
 | `task.cancel` | Cancel a running job or batch |
-| `spec.view` | See customization specs |
-| `spec.edit` | Create, change and delete customization specs |
+| `spec.view` | See VM presets |
+| `spec.edit` | Create, change and delete VM presets |
 | `domain.test` | Test domain join credentials against AD |
 | `metrics.view` | Read job metrics |
 
@@ -153,7 +154,7 @@ An add-on can show one line at the foot of every page: return `page_footer` from
 blueprint's `app_context_processor`. It is plain text, and without it there is no foot.
 Since core 2.14.0.
 
-The core uses `can()` to hide the Jobs and Specs links from users who lack
+The core uses `can()` to hide the Jobs and VM presets links from users who lack
 `task.view` or `spec.view`.
 
 To add Celery tasks, an add-on imports `from app import celery` and defines them

@@ -36,7 +36,7 @@ This document is **analysis only**. It does not change runtime behavior.
 
 - Clone-from-template → customize guest identity, network, domain/workgroup
 - Where secrets live, how long they live on the guest and on setup media, and scrub behavior
-- Named presets (GuestOS “Customization Specs” vs vSphere Spec Manager)
+- Named presets (GuestOS “VM presets” vs vSphere Spec Manager)
 - Linux golden-image customize (GuestOS Proxmox cloud-init vs VMware Tools / cloud-init Spec)
 - Who runs each AD check (GuestOS host vs guest VM vs verify worker) and fail severity
 - How Windows setup files reach the clone (guest agent vs CD, optional encryption)
@@ -96,7 +96,7 @@ vCenter can apply a saved Spec during clone or deploy, or later. GuestOS customi
 | New SID (Sysprep generalize) | Explicit “Generate new SID” | Sysprep `/generalize` | **Parity** |
 | Timezone / locale | Yes | Yes | **Parity** |
 | Product key / licensing | Spec license page; Server specs can include per-seat / per-server | Unattend key + Server GVLK/Eval branches | **Parity** |
-| Set local Administrator password | Yes (stored encrypted in Spec) | Yes (entered per deploy; Specs do **not** store it) | **Different** |
+| Set local Administrator password | Yes (stored encrypted in Spec) | Yes (entered per deploy; VM presets do **not** store it) | **Different** |
 | AutoLogon as Administrator | Optional (`auto_logon` / count) | **Removed** — SYSTEM task runner | **Ahead** (security); **Different** (ops) |
 | FirstLogonCommands / GuiRunOnce | Supported in Spec / API | Not used; `GuestOS-Setup` replaces that role | **Different** |
 | Workgroup | Yes | Yes | **Parity** |
@@ -105,7 +105,7 @@ vCenter can apply a saved Spec during clone or deploy, or later. GuestOS customi
 | Multi-NIC | Yes | Yes (≤8; MAC then order) | **Parity** (code); lab matrix incomplete for Windows multi-NIC |
 | IPv6 | Spec IPv4/IPv6 tabs, including IPv6-only | Supported in validators / setup | **Parity** (code); limited Windows lab |
 | Credential test / preflight | Spec UI validation; Horizon pool checks elsewhere | UI test (advisory) + host TCP/LDAP (advisory if unreachable) + **in-clone probe** (hard) | **Ahead** (layered; guest path is authoritative) |
-| Named presets | Customization Specification Manager (can hold secrets) | GuestOS Customization Specs (**non-secret** presets) | **Different** |
+| Named presets | Customization Specification Manager (can hold secrets) | GuestOS VM presets (**non-secret**, Windows and Linux) | **Different** |
 | Bulk / fleet deploy | Templates + Spec + orchestrators | Bulk Win11 CSV/API (quotas) | **Different** |
 | Linux customize | Tools-based classic Spec, optional script, or cloud-init metadata/userdata (Tools 11.3+ and cloud-init 21.1+) | Proxmox cloud-init + QGA verify | **Parity** (intent); **Different** (stack) |
 | Server data disks / pagefile volume | Not a classic Spec concern | `manage_disks` planner + verify | **Ahead** |
@@ -144,7 +144,7 @@ The in-clone probe answers “can this guest path bind?” If that passes and
 
 | Topic | VMware Spec | GuestOS | Rating |
 |-------|-------------|---------|--------|
-| Where deploy passwords live | Encrypted in vCenter DB as part of Spec / secret fields | Per-task stash (Redis/SQLite via [`task_secrets.py`](../app/task_secrets.py)); **not** on Celery broker; Specs omit passwords | **Different**; GuestOS Specs are stricter; vCenter encryption is mature platform crypto |
+| Where deploy passwords live | Encrypted in vCenter DB as part of Spec / secret fields | Per-task stash (Redis/SQLite via [`task_secrets.py`](../app/task_secrets.py)); **not** on Celery broker; VM presets omit passwords | **Different**; GuestOS presets are stricter; vCenter encryption is mature platform crypto |
 | AD join account at rest on control plane | Encrypted in Spec / VCDB | `DOMAIN_PROFILES_JSON` in `.env` (plaintext on GuestOS host) — see [SECURITY.md](../SECURITY.md) | **Gap** |
 | Unattend admin password encoding | Typically Base64 in generated unattend | `<PlainText>true</PlainText>` in [`unattended.xml`](../app/templates/sysprep/unattended.xml) (admin + temporary `GuestOSOobe`) | **Gap** |
 | Setup media during Windows customize | Tools / vCenter channel; generated unattend still lands on the guest | Agent path writes files into the guest. CD path puts the Administrator password (and join password, if any) on a short-lived ISO. `WINDOWS_CD_ENCRYPT` puts ciphertext on that ISO and a one-time key in SMBIOS `sku` | **Different**. Plaintext CD is a **Gap** vs keeping setup files off shared ISO storage. Encrypt closes the ISO-alone leak; it does not hide the key from VM-config readers during the build |
@@ -181,7 +181,7 @@ vSphere keeps Spec secrets encrypted in VCDB. During Windows customization it st
 **P2**
 
 3. **`DOMAIN_PROFILES_JSON` plaintext** on the GuestOS host.
-4. Customization Specs cannot store admin password — reduces sprawl vs VMware, more operator friction per deploy.
+4. VM presets cannot store admin password — reduces sprawl vs VMware, more operator friction per deploy.
 5. **Plaintext setup CD** when `WINDOWS_CD_ENCRYPT` is off — the ISO holds the Administrator password for the build window. Use dedicated ISO storage even when encrypt is on.
 
 ---
@@ -195,7 +195,7 @@ vSphere keeps Spec secrets encrypted in VCDB. During Windows customization it st
 - **CD delivery for lost agent replies** — setup files can travel on a short-lived ISO; a script on the CD copies them and starts Sysprep. Optional encrypt keeps the password off the ISO itself.
 - **Join verified from the guest** — the job checks the guest's secure channel to a DC and names the DC in the summary.
 - **Secrets off the Celery broker** — one-shot task secret stash with TTL.
-- **Named Specs without passwords** — presets for non-secret fields only.
+- **VM presets without passwords** — for non-secret fields only.
 - **Server disk / pagefile planner** — beyond classic Guest Customization Spec scope.
 - **In-place Sysprep disabled** — reduces accidental generalize of production guests.
 - **Change contract for automation** — idempotent starts, dry run, change reference, optional signed callback, Proxmox pool.

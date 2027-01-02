@@ -32,7 +32,7 @@ curl -fsS -H "$H" -H 'Content-Type: application/json' \
   `cores`, `ram`, network fields, `ciuser`, `sshkeys`; no `cipassword`).
 - Windows 11 batch: `POST /start_sysprep_bulk_workflow` with
   `{"request_id": ..., "shared": {...}, "items": [{"hostname": ...}, ...]}`.
-- Windows bodies must carry `admin_secret` (or a spec that names one) and, for
+- Windows bodies must carry `admin_secret` (or a preset that names one) and, for
   a domain join, `domain_profile` with `join_domain: true` and
   `use_domain_profile_credentials: true`. Never `administrator_password`,
   `domain_password` or `domain_username`.

@@ -121,6 +121,16 @@ SPEC_ALLOWED_KEYS = frozenset({
     'manage_disks',
     'disks',
     'nics',
+    # windows or linux (app.specs.FAMILY_KEY), and what only a Linux preset holds.
+    'os_family',
+    'netmask',
+    'ipv6_mode',
+    'searchdomain',
+    'ciuser',
+    'sshkeys',
+    'os_disk_gb',
+    'packages',
+    'detach_cloudinit_after_ready',
 })
 
 SPEC_SECRET_KEYS = frozenset({

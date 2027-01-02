@@ -33,16 +33,7 @@
 
     <div class="wizard-panel" data-step="0">
         <h2 class="step-title">Basic configuration</h2>
-        <div class="mb-3" id="spec_apply_group">
-            <label for="apply_spec" class="form-label">Apply specification (optional)</label>
-            <select id="apply_spec" class="form-select">
-                <option value="">— none —</option>
-                {% for s in specs %}
-                <option value="{{ s.id }}" data-payload='{{ s.payload() | tojson }}'>{{ s.name }}</option>
-                {% endfor %}
-            </select>
-            <div class="form-text">Fills non-secret defaults. Administrator password is always entered below.</div>
-        </div>
+        {% include '_preset_picker.html' %}
         <div class="mb-3" id="single-hostname-group">
             <label for="hostname" class="form-label">New Hostname</label>
             <input type="text" name="hostname" id="hostname" class="form-control" maxlength="15" data-required="true" data-validate="hostname">

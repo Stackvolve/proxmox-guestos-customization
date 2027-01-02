@@ -11,7 +11,7 @@ you enter for each build. After an upgrade from an earlier Community version:
   VLAN under **Network**.
 - **API and scripts:** replace `domain_profile` with `dns_servers`, `vlan`, `domain_ou`,
   `domain_name`, `domain_username` and `domain_password`.
-- **Specs:** open each spec that names a profile and save it once. Specs never store passwords.
+- **VM presets:** open each preset that names a profile and save it once. Presets never store passwords.
 - **AI tools (MCP):** they never accept passwords, so they cannot join a domain in Community.
 - **Settings:** remove `DOMAIN_PROFILES_JSON` from `.env`. It is not used, and it holds passwords.
 

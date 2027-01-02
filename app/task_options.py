@@ -46,6 +46,7 @@ def build_task_options(data: dict | None) -> dict:
         )
     _set('domain_name', (raw.get('domain_name') or '').strip() or None)
     _set('domain_username', (raw.get('domain_username') or '').strip() or None)
+    _set('preset', (raw.get('applied_spec_name') or '').strip() or None)
     _set('domain_profile', (raw.get('domain_profile') or '').strip() or None)
     # Effective OU (form value, or backfilled from the profile). Not a secret,
     # and it is the difference between a working join and NetJoin 0x2.
@@ -81,7 +82,7 @@ def build_task_options(data: dict | None) -> dict:
     elif out.get('network_mode'):
         out['nic_count'] = 1
     for key in (
-        'cores', 'ram', 'spec_id', 'timezone', 'locale', 'workgroup',
+        'cores', 'ram', 'timezone', 'locale', 'workgroup',
         'ciuser', 'searchdomain', 'os_family', 'os_disk_gb',
     ):
         if raw.get(key) not in (None, ''):
@@ -152,8 +153,8 @@ def options_summary_chips(options: dict | None) -> list[str]:
         chips.append('IPv6')
     if o.get('vlan') is not None:
         chips.append(f"VLAN{o['vlan']}")
-    if o.get('spec_id'):
-        chips.append('spec')
+    if o.get('preset'):
+        chips.append('preset')
     return chips or ['—']
 
 

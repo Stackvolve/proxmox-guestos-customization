@@ -63,7 +63,7 @@ The reference is not passed to the Celery workers and is not stored in the job's
 
 Add `?dry_run=true` to the URL, or `"dry_run": true` to the body, on any start endpoint. GuestOS then runs every check a real start runs and stops before creating anything.
 
-- **Checks that run:** spec and domain profile resolution, the Proxmox remote and template, resource caps, the daily quota, storage, and for domain joins the DNS preflight and the directory checks (hostname and OU). These talk to Proxmox and the domain controller exactly as a real start does.
+- **Checks that run:** VM preset and domain profile resolution, the Proxmox remote and template, resource caps, the daily quota, storage, and for domain joins the DNS preflight and the directory checks (hostname and OU). These talk to Proxmox and the domain controller exactly as a real start does.
 - **Nothing is created:** no job, no batch, no stored secrets and nothing queued. The idempotency key is not used up either, so the real start can reuse it.
 - **A failing check** returns the same 400 body a real start would return.
 - **A check that could not run** because Proxmox did not answer returns the same 503 as a real start (`code: "proxmox_unavailable"`). It says nothing about the request; try again later.
@@ -108,6 +108,15 @@ Send `pool` in the JSON body of a start to create the VM in that Proxmox resourc
 - **Where you see it:** `options.pool` in the dry run answer and on each job.
 
 If the pool is deleted between the start and the clone, Proxmox refuses the clone and the job fails. The VM is never built outside the pool instead.
+
+## VM presets
+
+Send `spec_name` (or `spec_id`) to fill what the request leaves open from a [VM preset](../README.md). The feature `preset` in the change contract says that Linux and firewall starts look at it too; before, they ignored it.
+
+- **The request wins** over the preset. A blank value counts as not sent, also in the rows of a batch.
+- **Refused with 400 and `errors.spec_id`:** an unknown preset, and a Windows preset for a Linux VM or the other way round.
+- **`GET /api/specs`** lists the presets with `os_family` and `payload`. `allowed` says whether the caller may build from it, and `preset_required` that it may build from nothing else. Both matter only when an add-on enforces presets.
+- **Where you see it:** `options.preset` in the dry run answer and on each job.
 
 ## A second local administrator (Windows)
 

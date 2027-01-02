@@ -18,7 +18,7 @@
 >
 > **Can break an existing setup: domain profiles (`DOMAIN_PROFILES_JSON`) now need
 > GuestOS Enterprise.** Community still joins domains: enter the domain, account
-> and password for each build. A build, script or spec that names a profile is
+> and password for each build. A build, script or VM preset that names a profile is
 > refused with a clear message, and the saved profiles are ignored. See
 > [Domain profiles](docs/AD_VALIDATION.md#community-no-domain-profiles).
 >
@@ -133,7 +133,7 @@ Windows path is **Sysprep-only** (template → clone → guest agent). In-place 
 - Clone Linux templates and apply **Proxmox cloud-init** (hostname, DNS, user/SSH/password, optional OS disk grow + detach after ready).
 - Sysprep applies hostname, **timezone**, **locale**, **static** or **DHCP** networking (optional **IPv6**), **workgroup** or AD join, optional multi-NIC on single deploys.
 - Domain join: TCP preflight to DC (53/88/389) when joining; Target OU must be a real `OU=…` (`CN=Computers` and a blank field that still maps there are refused at admit); soft warning path if join fails after Sysprep.
-- **Customization Specs** tab: named reusable presets (no admin password stored); apply in the wizard / via `spec_id`.
+- **VM presets** tab (called Specs before): what a VM looks like, saved under a name, for Windows and for Linux. Choose one in the form, or name it in the API with `spec_id` or `spec_name`. No password is stored. Building from approved presets only, and presets in tickets, are part of Enterprise.
 - **Bulk Win11 provisioning:** CSV rows (`hostname,ip/prefix[,vlan]`), shared gateway/DNS, batch monitor, idempotent API (single NIC).
 - **Windows readiness and self-recovery:** Sysprep starts when the clone reports no pending reboot and no servicing work (not after a fixed sleep), with one restart when a template carries a pending reboot; `setup.ps1` waits for Windows OOBE to finish before it removes template accounts or joins the domain; on Win10/11 a Store-app guard keeps Store updates from breaking Sysprep; a hung QEMU guest agent is restarted from inside the guest.
 - **Domain verify:** after the join the guest checks its secure channel to a DC, and the job summary names the DC that answered.
@@ -344,7 +344,7 @@ Full list and comments: [`.env.example`](.env.example). Summary by necessity:
 | `GUESTOS_LAUNCH_TTL` | Launch token lifetime seconds (default `300`) |
 | `GUESTOS_CORS_ORIGINS` | Empty disables CORS (preferred). Comma-separated origins, or `*` for lab-only direct browser calls |
 | `PVE_REMOTES_JSON` | Named remotes for multi-cluster; omit `remote_id` in requests to use default `PROXMOX_*` |
-| `LOCAL_ADMIN_SECRETS_JSON` | Named local Administrator passwords held server-side, e.g. `{"lab-default": "…"}`. API callers and specs send `admin_secret` (the name) instead of `administrator_password` — used by the [agent integration](docs/AGENT_INTEGRATION.md) |
+| `LOCAL_ADMIN_SECRETS_JSON` | Named local Administrator passwords held server-side, e.g. `{"lab-default": "…"}`. API callers and VM presets send `admin_secret` (the name) instead of `administrator_password` — used by the [agent integration](docs/AGENT_INTEGRATION.md) |
 
 ### Optional — AD, paths, runtime plumbing
 

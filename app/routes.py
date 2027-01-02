@@ -21,7 +21,8 @@ from app.proxmox import (
 from app.celery_app import sysprep_workflow_task, linux_cloudinit_workflow_task, appliance_workflow_task
 from app.models import Task, BatchRequest, CustomizationSpec
 from app.task_progress import append_task_log, log_clone_left_alone
-from app.specs import resolve_spec_from_request, sanitize_spec_payload
+from app import specs as presets
+from app.specs import resolve_spec_from_request
 from app.windows_identity import (
     WINDOWS_TIMEZONES,
     WINDOWS_LOCALES,
@@ -51,7 +52,7 @@ from app.admin_secrets import resolve_admin_password
 from app.validators import ValidationError, is_blank, validate_local_admin, validate_pool
 from app.util import public_error_text
 from app.extensions import registry as extensions
-from app.auth import requires
+from app.auth import can, current_principal, requires
 from app import domain_profiles
 from flask_login import login_user, logout_user, login_required, current_user
 import re
@@ -327,7 +328,7 @@ def _admit_domain_directory_checks(data):
 _REQUEST_ID_MAX = 64
 # What callers can rely on (docs/CHANGE_CONTRACT.md). ``features`` only grows
 # within one ``version``.
-CHANGE_CONTRACT = {'version': 1, 'features': ['idempotency_key', 'change_ref', 'dry_run', 'pool', 'local_admin_user']}
+CHANGE_CONTRACT = {'version': 1, 'features': ['idempotency_key', 'change_ref', 'dry_run', 'pool', 'local_admin_user', 'preset']}
 _CHANGE_REF_MAX = 128
 _CHANGE_REF_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/#-]*$')
 
@@ -1116,6 +1117,16 @@ def workflow(task_id):
     task = Task.query.get(task_id)
     return render_template('workflow.html', task_id=task_id, task=task)
 
+def _preset_choice(family):
+    """The presets this user may pick on the form, and whether they have to pick one."""
+    allowed = extensions.presets_allowed(current_principal(), family)
+    rows = presets.presets(family) if can('spec.view') else []
+    return {
+        'specs': [s for s in rows if allowed is None or s.id in allowed],
+        'preset_required': allowed is not None,
+    }
+
+
 @app.route('/sysprep_form', methods=['GET', 'POST'])
 @login_required
 @requires('task.start')
@@ -1130,7 +1141,6 @@ def sysprep_form():
         return rejected
     remote_id = (request.values.get('remote_id') or request.args.get('remote_id') or '').strip()
     bridges = get_network_bridges()
-    specs = CustomizationSpec.query.order_by(CustomizationSpec.name.asc()).all()
     return render_template(
         'sysprep_form.html',
         template_vmid=template_vmid,
@@ -1145,7 +1155,7 @@ def sysprep_form():
         default_timezone=DEFAULT_TIMEZONE,
         default_locale=DEFAULT_LOCALE,
         default_workgroup=DEFAULT_WORKGROUP,
-        specs=specs,
+        **_preset_choice(presets.WINDOWS),
         workflow_flags={
             'odj': extensions.offline_join_enabled(),
             'odj_required': bool(app.config.get('DOMAIN_JOIN_REQUIRE_OFFLINE')),
@@ -1178,6 +1188,7 @@ def linux_form():
         bridges=bridges,
         primary_bridge=app.config.get('PRIMARY_BRIDGE') or 'vmbr0',
         remote_id=remote_id,
+        **_preset_choice(presets.LINUX),
     )
 
 @app.route('/start_sysprep_workflow', methods=['POST'])
@@ -1349,6 +1360,10 @@ def start_appliance_workflow():
     callback_url, err = _callback_url_from_request(data)
     if err:
         return err
+    ok, err = resolve_spec_from_request(data, 'appliance')
+    if not ok:
+        msg, fields = err
+        return _json_field_error(msg, **fields)
     data['os_family'] = 'appliance'
     ok, err = resolve_pve_remote(data, _json_field_error)
     if not ok:
@@ -1444,6 +1459,10 @@ def start_linux_cloudinit_workflow():
     replay = _replay_or_claim(start_claims.SINGLE, request_id, find_replay, dry_run)
     if replay:
         return replay
+    ok, err = resolve_spec_from_request(data, presets.LINUX)
+    if not ok:
+        msg, fields = err
+        return _json_field_error(msg, **fields)
     data['os_family'] = 'linux'
     ok, err = resolve_pve_remote(data, _json_field_error)
     if not ok:
@@ -1552,13 +1571,7 @@ def _bulk_item_admit(shared, item):
     """
     from app.remotes import attach_pve_override
 
-    data = dict(shared)
-    data.update(item or {})
-    # A blank pool on an item means "not set", so the shared one still applies.
-    if is_blank(data.get('pool')):
-        data['pool'] = shared.get('pool')
-    if is_blank(data.get('file_delivery')):
-        data['file_delivery'] = shared.get('file_delivery')
+    data = presets.bulk_row(shared, item)
     err = _resolve_file_delivery(data)
     if err:
         return None, _error_text(err)
@@ -1625,8 +1638,8 @@ def start_sysprep_bulk_workflow():
     callback_url, err = _callback_url_from_request(payload)
     if err:
         return err
-    # Apply Customization Spec to shared defaults (request values still win).
-    ok, err = resolve_spec_from_request(shared)
+    # Fill the shared values from the preset (request values still win).
+    ok, err = resolve_spec_from_request(shared, items=items)
     if not ok:
         msg, fields = err
         return _json_field_error(msg, **fields)
@@ -2035,39 +2048,77 @@ def api_cancel_batch(batch_id):
 @login_required
 @requires('spec.view')
 def specs_page():
-    specs = CustomizationSpec.query.order_by(CustomizationSpec.name.asc()).all()
-    return render_template('specs.html', specs=specs)
+    rows = presets.presets()
+    return render_template(
+        'specs.html',
+        groups=[(presets.LABELS[f], f, [r for r in rows if r.os_family == f]) for f in presets.FAMILIES],
+        describe=presets.describe,
+        beyond=presets.beyond_the_page,
+        when=lambda row: (row.updated_at or row.timestamp).strftime('%d %b %Y, %H:%M UTC'),
+    )
+
+
+def _preset_form(spec, family, error='', typed=None):
+    """The preset page. After a mistake it comes back with everything as typed."""
+    values = spec.payload() if spec else {}
+    if typed is not None:
+        values = {k: v for k, v in values.items() if k not in presets.FORM_KEYS[family]}
+        values.update({k: v for k, v in typed.items() if k != 'csrf_token'})
+    elif spec is None and family == presets.WINDOWS:
+        values = {'timezone': DEFAULT_TIMEZONE, 'locale': DEFAULT_LOCALE, 'workgroup': DEFAULT_WORKGROUP}
+    if 'ram_gb' not in values and values.get('ram'):
+        try:
+            values['ram_gb'] = f"{int(values['ram']) / 1024:g}"
+        except (TypeError, ValueError):
+            values['ram_gb'] = values['ram']
+    source = typed if typed is not None else {}
+    return render_template(
+        'spec_form.html',
+        spec=spec,
+        family=family,
+        label=presets.LABELS[family],
+        p=values,
+        name=source.get('name', spec.name if spec else ''),
+        description=source.get('description', (spec.description or '') if spec else ''),
+        error=error,
+        kept=presets.beyond_the_page(spec.payload()) if spec else [],
+        timezones=WINDOWS_TIMEZONES,
+        locales=WINDOWS_LOCALES,
+        domain_profiles=sanitized_domain_profiles() if family == presets.WINDOWS else {},
+        profiles_enabled=domain_profiles.enabled(),
+    ), 400 if error else 200
+
+
+def _save_preset(spec, family):
+    """Store the posted preset page. Returns an error text, or ''."""
+    stored = spec.payload() if spec else {}
+    try:
+        name = presets.check_preset_name(request.form.get('name'), spec.id if spec else None)
+        description = presets.check_preset_description(request.form.get('description'))
+        payload = presets.check_preset_payload(presets.payload_from_form(request.form, family, stored), family)
+    except ValidationError as e:
+        return public_error_text(e)
+    if spec is None:
+        spec = CustomizationSpec()
+        db.session.add(spec)
+    spec.name, spec.description = name, description
+    spec.set_payload(payload)
+    db.session.commit()
+    return ''
 
 
 @app.route('/specs/new', methods=['GET', 'POST'])
 @login_required
 @requires('spec.edit')
 def specs_new():
+    family = request.values.get('type')
+    family = family if family in presets.FAMILIES else presets.WINDOWS
     if request.method == 'GET':
-        return render_template(
-            'spec_form.html',
-            spec=None,
-            timezones=WINDOWS_TIMEZONES,
-            locales=WINDOWS_LOCALES,
-            default_timezone=DEFAULT_TIMEZONE,
-            default_locale=DEFAULT_LOCALE,
-            default_workgroup=DEFAULT_WORKGROUP,
-            domain_profiles=sanitized_domain_profiles(),
-            profiles_enabled=domain_profiles.enabled(),
-        )
-    name = (request.form.get('name') or '').strip()
-    description = (request.form.get('description') or '').strip()
-    if not name:
-        flash('Name is required.')
-        return redirect(url_for('specs_new'))
-    if CustomizationSpec.query.filter_by(name=name).first():
-        flash(f'A spec named "{name}" already exists.')
-        return redirect(url_for('specs_new'))
-    spec = CustomizationSpec(name=name, description=description)
-    spec.set_payload(_spec_payload_from_form(request.form))
-    db.session.add(spec)
-    db.session.commit()
-    flash(f'Spec "{name}" created.')
+        return _preset_form(None, family)
+    error = _save_preset(None, family)
+    if error:
+        return _preset_form(None, family, error, request.form)
+    flash('Preset created.')
     return redirect(url_for('specs_page'))
 
 
@@ -2077,33 +2128,11 @@ def specs_new():
 def specs_edit(spec_id):
     spec = CustomizationSpec.query.get_or_404(spec_id)
     if request.method == 'GET':
-        return render_template(
-            'spec_form.html',
-            spec=spec,
-            timezones=WINDOWS_TIMEZONES,
-            locales=WINDOWS_LOCALES,
-            default_timezone=DEFAULT_TIMEZONE,
-            default_locale=DEFAULT_LOCALE,
-            default_workgroup=DEFAULT_WORKGROUP,
-            domain_profiles=sanitized_domain_profiles(),
-            profiles_enabled=domain_profiles.enabled(),
-        )
-    name = (request.form.get('name') or '').strip()
-    if not name:
-        flash('Name is required.')
-        return redirect(url_for('specs_edit', spec_id=spec.id))
-    clash = CustomizationSpec.query.filter(
-        CustomizationSpec.name == name,
-        CustomizationSpec.id != spec.id,
-    ).first()
-    if clash:
-        flash(f'A spec named "{name}" already exists.')
-        return redirect(url_for('specs_edit', spec_id=spec.id))
-    spec.name = name
-    spec.description = (request.form.get('description') or '').strip()
-    spec.set_payload(_spec_payload_from_form(request.form))
-    db.session.commit()
-    flash(f'Spec "{name}" updated.')
+        return _preset_form(spec, spec.os_family)
+    error = _save_preset(spec, spec.os_family)
+    if error:
+        return _preset_form(spec, spec.os_family, error, request.form)
+    flash('Preset saved.')
     return redirect(url_for('specs_page'))
 
 
@@ -2112,10 +2141,9 @@ def specs_edit(spec_id):
 @requires('spec.edit')
 def specs_delete(spec_id):
     spec = CustomizationSpec.query.get_or_404(spec_id)
-    name = spec.name
     db.session.delete(spec)
     db.session.commit()
-    flash(f'Spec "{name}" deleted.')
+    flash('Preset deleted.')
     return redirect(url_for('specs_page'))
 
 
@@ -2231,16 +2259,26 @@ def api_specs():
     if request.method == 'OPTIONS':
         return '', 204
     if request.method == 'GET':
-        specs = CustomizationSpec.query.order_by(CustomizationSpec.name.asc()).all()
-        return jsonify({'specs': [s.to_dict() for s in specs]})
+        # ``allowed``: the caller may build from it. ``preset_required``: and from nothing else.
+        caller = current_principal()
+        allowed = {f: extensions.presets_allowed(caller, f) for f in presets.FAMILIES}
+        return jsonify({
+            'specs': [{**s.to_dict(), 'allowed': allowed[s.os_family] is None or s.id in allowed[s.os_family]}
+                      for s in presets.presets()],
+            'preset_required': any(ids is not None for ids in allowed.values()),
+        })
     body = request.json or {}
-    name = (body.get('name') or '').strip()
-    if not name:
-        return _json_field_error('name is required.', name='Required.')
-    if CustomizationSpec.query.filter_by(name=name).first():
-        return _json_field_error(f'Spec "{name}" already exists.', name='Duplicate.')
-    spec = CustomizationSpec(name=name, description=(body.get('description') or '').strip())
-    spec.set_payload(sanitize_spec_payload(body.get('payload') or body))
+    payload = body.get('payload') or body
+    try:
+        if isinstance(payload, dict) and body.get('os_family'):
+            payload = {**payload, 'os_family': body['os_family']}
+        spec = CustomizationSpec(
+            name=presets.check_preset_name(body.get('name')),
+            description=presets.check_preset_description(body.get('description')),
+        )
+        spec.set_payload(presets.check_preset_payload(payload))
+    except presets.PresetError as e:
+        return _json_field_error(public_error_text(e), **{e.field or 'payload': public_error_text(e)})
     db.session.add(spec)
     db.session.commit()
     return jsonify(spec.to_dict()), 201
@@ -2264,64 +2302,24 @@ def api_spec_detail(spec_id):
         db.session.commit()
         return jsonify({'ok': True})
     body = request.json or {}
-    if 'name' in body:
-        name = (body.get('name') or '').strip()
-        if not name:
-            return _json_field_error('name is required.', name='Required.')
-        clash = CustomizationSpec.query.filter(
-            CustomizationSpec.name == name,
-            CustomizationSpec.id != spec.id,
-        ).first()
-        if clash:
-            return _json_field_error(f'Spec "{name}" already exists.', name='Duplicate.')
-        spec.name = name
-    if 'description' in body:
-        spec.description = (body.get('description') or '').strip()
-    if 'payload' in body:
-        spec.set_payload(sanitize_spec_payload(body.get('payload')))
+    try:
+        name = presets.check_preset_name(body['name'], spec.id) if 'name' in body else spec.name
+        description = (presets.check_preset_description(body['description'])
+                       if 'description' in body else spec.description)
+        asked = body.get('os_family')
+        payload = None
+        if 'payload' in body or asked:
+            payload = body['payload'] if 'payload' in body else spec.payload()
+            if isinstance(payload, dict) and asked:
+                payload = {**payload, 'os_family': asked}
+            payload = presets.check_preset_payload(payload, spec.os_family)
+    except presets.PresetError as e:
+        return _json_field_error(public_error_text(e), **{e.field or 'payload': public_error_text(e)})
+    spec.name, spec.description = name, description
+    if payload is not None:
+        spec.set_payload(payload)
     db.session.commit()
     return jsonify(spec.to_dict())
-
-
-def _spec_payload_from_form(form):
-    """Build a non-secret spec payload from the Specs HTML form."""
-    payload = {
-        'timezone': form.get('timezone') or DEFAULT_TIMEZONE,
-        'locale': form.get('locale') or DEFAULT_LOCALE,
-        'workgroup': form.get('workgroup') or DEFAULT_WORKGROUP,
-        'network_mode': form.get('network_mode') or 'static',
-        'bridge': form.get('bridge') or '',
-        'vlan': form.get('vlan') or '',
-        'ip_address': form.get('ip_address') or '',
-        'netmask_cidr': form.get('netmask_cidr') or '',
-        'gateway': form.get('gateway') or '',
-        'dns_servers': form.get('dns_servers') or '',
-        'enable_ipv6': form.get('enable_ipv6') in ('on', 'true', '1'),
-        'ipv6_address': form.get('ipv6_address') or '',
-        'ipv6_prefix': form.get('ipv6_prefix') or '',
-        'ipv6_gateway': form.get('ipv6_gateway') or '',
-        'join_domain': form.get('join_domain') in ('on', 'true', '1'),
-        'domain_profile': form.get('domain_profile') or '',
-        'domain_ou': form.get('domain_ou') or '',
-        'domain_name': form.get('domain_name') or '',
-    }
-    cores = form.get('cores')
-    ram_gb = form.get('ram_gb') or form.get('ram')
-    if cores:
-        try:
-            payload['cores'] = int(cores)
-        except ValueError:
-            pass
-    if ram_gb:
-        try:
-            # Specs HTML form collects GB; legacy field name ``ram`` may still be MB.
-            if form.get('ram_gb') not in (None, ''):
-                payload['ram'] = int(round(float(ram_gb) * 1024))
-            else:
-                payload['ram'] = int(ram_gb)
-        except ValueError:
-            pass
-    return sanitize_spec_payload(payload)
 
 
 @app.route('/clone_form')

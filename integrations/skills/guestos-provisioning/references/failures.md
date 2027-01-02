@@ -7,17 +7,20 @@ explain a failed or slow job; do not act on a VM beyond reading its status.
 
 - **Validation** (`hostname`, `ip_address`, `cores`, `ram`, `domain_ou`):
   the message names the field. Windows hostnames are at most 15 characters.
-- **Unknown domain profile / spec / admin_secret / remote_id**: use the names
+- **Unknown domain profile / VM preset / admin_secret / remote_id**: use the names
   from `guestos_list_presets` and `guestos_list_templates`.
 - **administrator_password or admin_secret is required**: no admin secret was
-  given and the spec does not name one. Pick a configured name; never ask for
+  given and the preset does not name one. Pick a configured name; never ask for
   the password.
 - **Computer exists / bad OU**: GuestOS checked AD over LDAP. Use another
   hostname or a real `OU=...` (`CN=Computers` is refused).
 - **Limits**: daily quota, running-job limit, batch size, storage at or above
   the block threshold. No in-app override; a Proxmox admin decides.
 - **Missing settings**: the preview needs cores, RAM and a network mode (plus an
-  address and prefix length for static). Ask the user or use a spec.
+  address and prefix length for static). Ask the user or use a preset.
+- **Choose a VM preset / The VM preset … decides …**: this token may build from
+  approved presets only. Use one with `allowed: true` and leave out what it sets.
+  Never look for another way; ask an administrator.
 - **These settings are not the ones previewed**: something changed after the
   preview. Nothing was started; show a new preview and ask again.
 - **It is not known whether the job started** (`started: unknown`): GuestOS did

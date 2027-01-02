@@ -58,8 +58,8 @@ PERMISSIONS = {
     'task.view': 'See jobs, batches, job progress and provisioning limits',
     'task.start': 'Start clone and customization jobs (single and bulk)',
     'task.cancel': 'Cancel a running job or batch',
-    'spec.view': 'See customization specs',
-    'spec.edit': 'Create, change and delete customization specs',
+    'spec.view': 'See VM presets',
+    'spec.edit': 'Create, change and delete VM presets',
     'domain.test': 'Test domain join credentials against AD',
     'metrics.view': 'Read job metrics',
 }
@@ -148,6 +148,20 @@ class Principal:
     token_fingerprint: Optional[str] = None
 
 
+class PresetPolicy(Protocol):
+    """Which VM presets (``app.specs``) a caller may build from, and what they may change."""
+
+    def allowed(self, principal: Optional['Principal'], family: str) -> Optional[set]:
+        """Ids of the presets this caller must choose from, or None when nothing is enforced."""
+
+    def refusal(self, principal: Optional['Principal'], family: str, spec: Any, requested: dict) -> Optional[str]:
+        """Why this start is not allowed, as text for the user, or None.
+
+        ``family`` is ``windows``, ``linux`` or ``appliance``. ``spec`` is the chosen preset or
+        None. ``requested`` is the request before the preset filled it. Do not change it.
+        """
+
+
 Authorizer = Callable[[Principal, str], bool]
 
 
@@ -185,7 +199,7 @@ class Registry:
 
     # Fields an add-on can change; restored if its register() fails.
     _HOOK_FIELDS = (
-        '_edition', '_offline_join', '_domain_profiles', '_auth_backend', '_authorizer',
+        '_edition', '_offline_join', '_domain_profiles', '_preset_policy', '_auth_backend', '_authorizer',
         'template_folders', 'blueprints', 'nav_items', 'permissions',
     )
 
@@ -198,6 +212,7 @@ class Registry:
         self._edition = COMMUNITY
         self._offline_join: Optional[OfflineJoinProvider] = None
         self._domain_profiles = False
+        self._preset_policy: Optional[PresetPolicy] = None
         self._auth_backend: Optional[AuthBackend] = None
         self._authorizer: Optional[Authorizer] = None
         self.template_folders: list[str] = []
@@ -287,6 +302,32 @@ class Registry:
         its own mapping; the core reads it again for every request and job.
         """
         self._domain_profiles = True
+
+    # --- VM presets ----------------------------------------------------------------
+    def set_preset_policy(self, policy: Optional[PresetPolicy]) -> None:
+        """Install (or with None, remove) the rule for building from presets."""
+        self._preset_policy = policy
+
+    def presets_allowed(self, principal: Optional[Principal], family: str) -> Optional[set]:
+        """Ids the caller must choose from; None means any preset, or none at all."""
+        if self._preset_policy is None:
+            return None
+        try:
+            return self._preset_policy.allowed(principal, family)
+        except Exception:  # noqa: BLE001 - a broken add-on must not open what it closes
+            log.exception('preset policy failed; offering no presets')
+            return set()
+
+    def preset_refusal(self, principal: Optional[Principal], family: str, spec: Any,
+                       requested: dict) -> Optional[str]:
+        """Why this start is not allowed, or None. Refuses when the policy itself fails."""
+        if self._preset_policy is None:
+            return None
+        try:
+            return self._preset_policy.refusal(principal, family, spec, requested) or None
+        except Exception:  # noqa: BLE001
+            log.exception('preset policy failed; refusing the start')
+            return 'The rules for VM presets could not be checked, so nothing was started. See the log.'
 
     # --- sign-in -----------------------------------------------------------------
     @property
