@@ -100,6 +100,15 @@ def test_the_page_removes_a_fixed_address_and_says_so(client, api):
     assert 'ip_address' not in _stored(api, made['id'])
 
 
+def test_fields_the_page_switched_off_are_dropped(client, api):
+    # With DHCP the page does not send the prefix length and the gateway.
+    made = _make(client, family='linux', payload={'network_mode': 'static', 'netmask': 24, 'gateway': '10.0.0.1',
+                                                  'vlan': 5})
+    _login(client)
+    _post(client, f"/specs/{made['id']}/edit", name='Office', network_mode='dhcp', vlan='5')
+    assert _stored(api, made['id']) == {'os_family': 'linux', 'network_mode': 'dhcp', 'vlan': 5}
+
+
 def test_without_the_right_to_edit_the_list_has_no_buttons(client, api, monkeypatch):
     _make(client)
     _login(client)

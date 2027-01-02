@@ -1115,15 +1115,17 @@ def detach_cloudinit_drive(vmid, clear_ci_fields=True):
 
 
 def freeze_linux_cloudinit(vmid, clear_ci_fields=True):
-    """Power off → detach Cloud-Init CDROM → power on (settings stay on disk).
+    """Shut down → detach Cloud-Init CDROM → power on (settings stay on disk).
 
     Hot-removing the cloud-init drive while the guest is running is unreliable
-    on Proxmox; a stop/start cycle is required for the detach to stick.
+    on Proxmox; a stop/start cycle is required for the detach to stick. The VM
+    is started again even when the detach fails.
     """
-    power_off_vm(vmid, timeout=120)
-    result = detach_cloudinit_drive(vmid, clear_ci_fields=clear_ci_fields)
-    power_on_vm(vmid)
-    return result
+    shut_down_vm(vmid)
+    try:
+        return detach_cloudinit_drive(vmid, clear_ci_fields=clear_ci_fields)
+    finally:
+        power_on_vm(vmid)
 
 
 _DISK_KEY_RE = re.compile(r'^(scsi|virtio|sata|ide)(\d+)$')
@@ -1555,6 +1557,32 @@ def power_on_vm(vmid):
             if vm_status.get('status') == 'running':
                 return
         raise Exception(f"VM {vmid} failed to power on.")
+
+
+def shut_down_vm(vmid, timeout=120):
+    """Let the guest shut down, so that it writes everything to disk. Cut the power only if it does not."""
+    proxmox = get_proxmox_api()
+    if not proxmox:
+        raise Exception("Failed to connect to Proxmox.")
+    node = _get_vm_node(vmid)
+    if not node:
+        raise Exception(f"VM with VMID {vmid} not found.")
+    vm = proxmox.nodes(node).qemu(vmid)
+    if vm.status.current.get().get('status') != 'running':
+        return
+    try:
+        vm.status.shutdown.post(timeout=timeout)
+        # A little longer than Proxmox waits, so that its own task is over.
+        deadline = time.time() + timeout + 10
+        while time.time() < deadline:
+            if vm.status.current.get().get('status') == 'stopped':
+                return
+            time.sleep(2)
+        reason = f"still running after {timeout}s"
+    except Exception as e:
+        reason = type(e).__name__
+    logging.warning("VM %s did not shut down (%s). Cutting the power.", vmid, reason)
+    power_off_vm(vmid, timeout=timeout)
 
 
 def power_off_vm(vmid, timeout=60):
